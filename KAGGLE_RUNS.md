@@ -370,3 +370,4 @@ train 439,988 行 / 44,712 题，val 4,667 行 / 477 题，共有题目 **0**（
 
 | 头 | epoch | 最佳 epoch | 早停 | 训练时间 | final_eval_loss | 新 val held-out 步骤 ROC-AUC | AP |
 |---|---|---|---|---|---|---|---|
+| linear | 16 | 11 | True | 2592 s (43.3 min wall) | 2.8285 | 0.7690 | 0.7619 |
