@@ -344,3 +344,29 @@ train 439,988 行 / 44,712 题，val 4,667 行 / 477 题，共有题目 **0**（
 - 环境：`F:\PRM-kaggle-envs\encvenv`，Python 3.11.15，torch 2.5.1（CUDA 12.1，cuDNN 9.1.0），
   transformers 5.13.1，peft 0.21.0，accelerate 1.10.1；模型 dtype float16；GPU RTX 4060 8 GB，驱动 610.88。
 - 原来建 LoRA 缓存的环境是 node2（torch 2.13.0+cu126、transformers 5.13.1、peft 0.21.0），没有在 node2 里试。
+
+### 重组缓存（`reshard.py`，不编码）—— 完成
+
+先把旧 train / val 缓存按顺序展平成一个 fp16 步向量文件（2,520,559 + 25,540 = 2,546,099 步），再按新切分的
+文件顺序每 16 条轨迹写一个新 shard（与 `precompute_embeddings.py` 相同的布局：`step_hidden` 补零、
+`step_mask`、`labels` 用 −100 补齐）。19:24 → 19:30，**6.7 分钟**。
+
+| | 行 | shard | 步 |
+|---|---|---|---|
+| 新 train（`F:\PRM-kaggle-data\step3\cache\train_grouped`） | 439,872 | 27,492 | 2,519,566 |
+| 新 val（`...\val_grouped`） | 4,667 | 292 | 26,533 |
+
+步数合计 2,546,099，与旧缓存相同。抽查（`verify_reshard.py`，seed 0）：train 2,002 行、val 2,000 行，
+与映射到的旧缓存行的 `step_hidden`（逐位）、`step_mask`、标签全部相同，shard 数与预期相同。
+
+### 训练 10 个头（本机 RTX 4060，`train_driver.py`）
+
+协议同报告：`run_experiments.train_step`（lr 1e-4、最多 30 epoch、patience 5、seed 42、zeta 4.0、PQM），
+一个 16 条轨迹的 shard = 一步（不设 `--batch_size`），`--loader shards`（原来的按 shard 读文件加载器）。
+工作目录 `F:\PRM-kaggle-data\step3\repo`（本分支代码的副本，`cache/train_fixed`、`cache/val_fixed` 用目录联接
+指向新缓存，`data/val.jsonl` 是新 val）。每个头训完后在新 val 的 held-out 一半上算步骤指标
+（`eval.eval_step_metrics`，`--calibration_fraction 0.5 --split_seed 42`），追加一行并 commit。
+`final_eval_loss` 是最佳 epoch 在新 val 上的开发集损失。
+
+| 头 | epoch | 最佳 epoch | 早停 | 训练时间 | final_eval_loss | 新 val held-out 步骤 ROC-AUC | AP |
+|---|---|---|---|---|---|---|---|
