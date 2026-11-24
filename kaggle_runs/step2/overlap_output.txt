@@ -1,0 +1,13 @@
+{
+  "train_rows": 440208,
+  "val_rows": 4447,
+  "train_questions": 45188,
+  "val_questions": 4110,
+  "shared_questions": 4109,
+  "val_rows_with_train_question": 4446,
+  "val_row_leak_fraction": 0.9997751293006522
+}
+
+real	0m7.313s
+user	0m0.000s
+sys	0m0.015s
