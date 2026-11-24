@@ -1,0 +1,17 @@
+{
+  "head": "linear",
+  "checkpoint": "F:/PRM-kaggle-upload/prm-rerun-inputs\\checkpoints/lora\\linear_head.pt",
+  "agg": "min",
+  "single_eval_accuracy": 0.7763457298278809,
+  "single_eval_calibration_accuracy": 0.7699962258338928,
+  "single_eval_threshold": 0.05094480514526367,
+  "single_eval_balanced_accuracy": 0.7488985657691956,
+  "single_eval_roc_auc": 0.8213003873825073,
+  "single_eval_average_precision": 0.6171547770500183,
+  "single_eval_separation": 0.8212976455688477,
+  "single_eval_within_question_roc_auc": 0.6956663569775376,
+  "single_eval_within_question_n_questions": 822,
+  "calibration_fraction": 0.5,
+  "split_seed": 42,
+  "n_solutions": 10552
+}

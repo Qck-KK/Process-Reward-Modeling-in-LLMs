@@ -1,0 +1,17 @@
+{
+  "head": "gru",
+  "checkpoint": "F:/PRM-kaggle-upload/prm-rerun-inputs\\checkpoints/final\\gru_head.pt",
+  "agg": "last",
+  "single_eval_accuracy": 0.693517804145813,
+  "single_eval_calibration_accuracy": 0.6923806071281433,
+  "single_eval_threshold": 0.45055675506591797,
+  "single_eval_balanced_accuracy": 0.5749233961105347,
+  "single_eval_roc_auc": 0.6694511771202087,
+  "single_eval_average_precision": 0.46955326199531555,
+  "single_eval_separation": 0.6694510579109192,
+  "single_eval_within_question_roc_auc": 0.5740465889356288,
+  "single_eval_within_question_n_questions": 822,
+  "calibration_fraction": 0.5,
+  "split_seed": 42,
+  "n_solutions": 10552
+}

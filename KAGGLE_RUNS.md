@@ -1,17 +1,18 @@
 # Kaggle GPU 重跑记录（分支 `kaggle-reruns`）
 
-基于 `optimize-2026-11`（a091fbf）。下面的数字全部来自实际运行的输出；没有运行过的步骤标为未运行。
+基于 `optimize-2026-11`（a091fbf）。下面的数字全部来自实际运行的输出；没有运行过的步骤标为未运行，
+估算都明确标为估算。
 
 ## 环境说明（2026-11-24）
 
 - 本机仓库：`F:\LLMproject` 是旧克隆（remote `Qck-KK/LLM-Project`，只有 `main`，没有
   `prepare_data.py`）。`optimize-2026-11` 分支另克隆到 `F:\PRM-kaggle`，本分支在这里。
 - 原实验的缓存、权重和原始 `data/train.jsonl` / `data/val.jsonl` 都在 `F:\LLMproject`。
-- **阻塞：这台机器上没有 Kaggle CLI，也没有 Kaggle 登录。** 原任务说明里的
-  `kaggle kernels list --mine` 是在另一台机器（`C:\Users\zhang`）上执行的；这里的用户目录是
-  `C:\Users\Zhangyian`，没有 `~/.kaggle`，也没有 `KAGGLE_*` 环境变量。我在 scratchpad 的 venv 里装了
-  `kaggle` 2.2.5，只用来读 `--help`；没有登录，也没有读取任何凭证。需要在这台机器上
-  `kaggle auth login` 之后才能做上传和提交。
+- 本机 GPU：NVIDIA GeForce RTX 4060，8 GB（`nvidia-smi`）；内存 15.9 GB；Python 环境
+  `F:\anaconda3\envs\Training`（torch 2.5.1 + CUDA）。原实验的编码日志和 `*_efficiency.json`
+  都在本机 `F:\LLMproject`，即原报告用的就是这张 4060。
+- Kaggle：用户已在本机 `kaggle auth login`（账号 huanlvpeise）；CLI 2.2.5 装在 scratchpad 的 venv 里。
+  没有读取或打印任何凭证文件。
 
 ## 步骤 0：原实验文件（本机，`F:\LLMproject`）
 
@@ -25,18 +26,15 @@
 | LoRA 值头 | `checkpoints/ablations/lora/linear_head.pt` | 5.5 KB |
 | LoRA adapter（r=16，q/k/v/o，peft 0.21.0） | `checkpoints/ablations/lora/adapter/adapter_model.safetensors` | 552 MB |
 | 原始 train/val 切分 | `data/train.jsonl`（440,208 行）/ `data/val.jsonl`（4,447 行） | 763 MB / 7.7 MB |
+| 原训练 / 验证 embedding 缓存 | `cache/train_fixed/`（27,506 个 shard）/ `cache/val_fixed/`（278 个 shard） | 9.2 GB / – |
 
 所有头的权重都已在本机用本分支的 `reward_heads.build_reward_head(..., 896)` 做过 `load_state_dict`
 检查（CPU），全部能加载。
 
-上传目录（已备好，**未上传**）：`F:\PRM-kaggle-upload\prm-rerun-inputs\`，共 1.7 GB：上面的两个缓存、
-final / lr3e-5 / bce / lora 权重（含 adapter）、重标后的两个数据文件，以及 `code.tar`
-（本分支的 `git archive`）。`dataset-metadata.json` 里 id 为 `huanlvpeise/prm-rerun-inputs`。
-`kaggle datasets create --help` 写明默认就是私有（只有 `-u/--public` 才公开），所以上传命令里不加 `-u`：
-
-```
-kaggle datasets create -p F:\PRM-kaggle-upload\prm-rerun-inputs -r tar
-```
+上传：`F:\PRM-kaggle-upload\prm-rerun-inputs\`（1.7 GB：两个 BoN 缓存、final / lr3e-5 / bce / lora 权重
+含 adapter、重标后的两个数据文件、`code.tar` = 本分支 4617c75 的 `git archive`）已上传为
+**私有**数据集 `huanlvpeise/prm-rerun-inputs`（`kaggle datasets create`，未加 `-u`；状态返回
+`isPrivate: true`，目录结构保留）。
 
 ### 重标数据（本机 CPU，已运行）
 
@@ -47,26 +45,106 @@ kaggle datasets create -p F:\PRM-kaggle-upload\prm-rerun-inputs -r tar
   `steps` / `question` / `question_id` / `candidate_id` 全部一致。因此两个候选缓存仍然对应同一批
   编码步骤，可以直接重新打分（标签由 `--eval_file` 覆盖）。
 
-## 步骤 1：BoN 重新打分（**已准备，未在 Kaggle 运行**）
+## 步骤 1：BoN 重新打分（**已运行：本机 RTX 4060，没有用 Kaggle**）
 
-- 脚本：`kaggle_runs/step1/kernel/prm_bon_rescore.py`，元数据：`kernel-metadata.json`
-  （id `huanlvpeise/prm-bon-rescore-relabeled`，新笔记本，不碰已有的两个）。
-- 字段依据：`kaggle kernels push --help` 写明 `--accelerator NvidiaTeslaT4` 就是 T4 x2；
-  官方 `docs/kernels_metadata.md` 列出 `enable_gpu`、`enable_internet`、`is_private`、
-  `machine_shape`（示例值 `NvidiaTeslaT4` = T4 x2）、`dataset_sources`。脚本按文档设成
-  `enable_gpu: "true"`、`enable_internet: "true"`、`is_private: "true"`、`machine_shape: "NvidiaTeslaT4"`，
-  push 时再加 `--accelerator NvidiaTeslaT4`。
-- 内容：`eval.eval_bon` 跑 final（6 头）、lr3e-5（6 头）、BCE（3 头）、LoRA（linear，LoRA 缓存）四组，
-  aggs min/mean/last，argmax + PRM 加权投票，k = 1/2/4/8/16，每题 20 个子集，**bootstrap 20,000 次**，
-  seed 42，每组内做 Holm；`analysis.holm_bon_family` 对 frozen（final）+ LoRA 合并做 Holm；
-  `eval.eval_single_from_cache --eval_file` 给每个头 × 聚合方式输出单解 AUC 和题内 AUC。
-  最后用冻结编码器和 LoRA adapter 重新编码前 64 题（1,024 个候选），与上传的缓存比较余弦相似度
-  （不影响主结果，失败也不终止）。
-- 本机冒烟测试（只验证命令能跑通，数字不采用）：`eval_bon`、`holm_bon_family`、`eval_single_from_cache`
-  在极小设置下都退出码 0。仅标签的参考行（`--references_only`，20,000 次 bootstrap）在本机 CPU 上 17 秒。
-- **GPU 时长估算：约 0.5 小时以内**（打分只读缓存；主要时间是下载 Qwen2.5-0.5B 和编码 2×1,024 个候选），
-  push 时用 `-t 3600` 封顶 1 小时。累计：0.5 / 20 小时。
-- 结论（修标签后 LoRA 是否仍胜过多数投票）：**尚未运行，没有结论。**
+### 运行经过
+
+- 2026-11-24 13:38 把 `kaggle_runs/step1/kernel/prm_bon_rescore.py` 提交到 Kaggle
+  （`huanlvpeise/prm-bon-rescore-relabeled`，T4 x2）。一直是 `QUEUED`，没有开始运行；
+  用户 15:0x 在网页上取消，15:06 状态变为 `CANCEL_ACKNOWLEDGED`。**Kaggle GPU 用量 0 小时**
+  （用户截图：GPU 30h available of 30h）。
+- 按用户决定改在本机跑：`kaggle_runs/step1/run_local.py --inputs F:/PRM-kaggle-upload/prm-rerun-inputs`，
+  命令与 Kaggle 脚本相同，读的是同一份已上传的输入。
+- **确认没有重新编码**：`eval.eval_bon`、`eval.eval_single_from_cache` 只 import `torch`、
+  `eval.eval_utils`、`reward_heads`、`analysis.holm_correction`，读取缓存的 `step_hidden` 和头权重；
+  `analysis.holm_bon_family` 只读 CSV。都不加载编码器。Kaggle 脚本末尾那个可选的缓存一致性检查
+  （重新编码前 1,024 个候选）是唯一的编码步骤，第 1 步本身不需要，本机运行**去掉了它**，
+  因此这次没有缓存一致性的数字。
+- 设置：aggs min/mean/last，argmax + PRM 加权投票，k = 1/2/4/8/16，每题 20 个子集，
+  bootstrap 20,000 次，seed 42；每组内 Holm（按 k 分族）；frozen(final)+LoRA 合并 Holm（每个 k 一族 42 个）。
+  单解指标：`--calibration_fraction 0.5 --split_seed 42`。
+- 结果：所有命令退出码 0，15:06:49 → 15:22:01，**共 15.2 分钟**（第一组 `eval_bon` 248 s）。
+  输出在 `kaggle_runs/step1/output_local/`（`bon_*/bon_results.csv|json`、`single_*/<agg>/*.json`、
+  `bon_holm_frozen_plus_lora.csv`、`logs/`、`run_log.txt`）；完整表格由
+  `kaggle_runs/step1/tools/summarize.py` 生成到 `kaggle_runs/step1/results_tables.md`。
+- 说明：bootstrap 20,000 次时单个 p 值最小约 1e-4（9.9995e-5），所以组内 Holm 后最小是
+  6 × 1e-4 = 0.0006（LoRA 组）/ 36 × 1e-4 = 0.0036（final）等，合并 42 族最小 0.0042。
+
+### 参考行（标签重标后；四组相同）
+
+| k | 多数投票 | oracle | 随机 |
+|---|---|---|---|
+| 4 | 39.3% | 57.4% | 31.7% |
+| 8 | 45.4% | 68.7% | 32.2% |
+| 16 | 49.6% | 78.5% | 33.7% |
+
+（N=16 的多数投票 0.4958、oracle 0.7847、随机 0.3374 与 README 里"re-graded labels"一列一致。）
+
+### LoRA（linear 头，LoRA 缓存）：BoN 准确率 / 与多数投票之差 [95% CI]，组内 Holm p；合并 42 族 Holm p
+
+| agg | 方法 | BoN@4 | BoN@8 | BoN@16 |
+|---|---|---|---|---|
+| min | argmax | 40.3 / +1.0 [+0.1, +1.9], 0.0303; 合并 0.3030 | 41.7 / −3.8 [−5.1, −2.4], 0.0006; 合并 0.0042 | 43.6 / −6.0 [−8.5, −3.6], 0.0006; 合并 0.0042 |
+| min | 加权投票 | 43.2 / +3.9 [+3.3, +4.6], 0.0006; 合并 0.0042 | 47.9 / +2.4 [+1.6, +3.2], 0.0006; 合并 0.0042 | 51.6 / +2.0 [+0.4, +3.6], 0.0584; 合并 0.1947 |
+| mean | argmax | 42.0 / +2.7 [+1.9, +3.6], 0.0006; 合并 0.0042 | 44.5 / −0.9 [−2.2, +0.4], 0.3148; 合并 0.6296 | 45.9 / −3.7 [−6.0, −1.4], 0.0055; 合并 0.0165 |
+| mean | 加权投票 | 43.5 / +4.2 [+3.6, +4.8], 0.0006; 合并 0.0042 | 47.9 / +2.5 [+1.8, +3.1], 0.0006; 合并 0.0042 | 51.2 / +1.6 [+0.2, +3.0], 0.0584; 合并 0.2570 |
+| last | argmax | 42.9 / +3.6 [+2.7, +4.4], 0.0006; 合并 0.0042 | 45.6 / +0.1 [−1.1, +1.4], 0.8418; 合并 0.8418 | 48.0 / −1.6 [−3.9, +0.7], 0.1765; 合并 1.0000 |
+| last | 加权投票 | 44.1 / +4.8 [+4.1, +5.5], 0.0006; 合并 0.0042 | 48.3 / +2.9 [+2.0, +3.7], 0.0006; 合并 0.0042 | 51.7 / +2.1 [+0.5, +3.8], 0.0584; 合并 0.1752 |
+
+N=16 三个加权投票的未校正 bootstrap p：min 0.0177、mean 0.0257、last 0.0146（CI 都不含 0，但
+组内 Holm 后都是 0.0584）。
+
+### 各组汇总：比多数投票显著好 / 显著差的选择器个数（组内 Holm，p < 0.05）
+
+| 组 | 选择器数 | BoN@4 好 / 差 | BoN@8 好 / 差 | BoN@16 好 / 差 | 每个 k 的最佳选择器（差值 [95% CI]，Holm p） |
+|---|---|---|---|---|---|
+| final（lr 1e-4） | 36 | 2 / 25 | 0 / 30 | 0 / 28 | @4 attention last 加权 +1.2 [+0.6, +1.7] 0.0036；@8 同 +0.7 [+0.1, +1.4] 0.1385；@16 同 50.8%，+1.2 [−0.2, +2.6] 0.7854 |
+| lr 3e-5 | 36 | 2 / 24 | 0 / 31 | 0 / 24 | @4 attention mean 加权 +1.1 [+0.5, +1.7] 0.0036；@8 attention_pe mean 加权 +0.1，1.0；@16 mlp mean 加权 +0.5 [−0.9, +1.8] 1.0 |
+| BCE | 18 | 9 / 9 | 5 / 9 | 0 / 9 | @4 linear min 加权 +1.6 [+1.2, +2.1] 0.0018；@8 同 +0.8 [+0.3, +1.3] 0.0091；@16 attention last 加权 +1.3 [+0.2, +2.4] 0.2844 |
+| LoRA | 6 | 6 / 0 | 3 / 1 | 0 / 2 | 见上表 |
+
+final 组 BoN@4 显著好的两个：attention mean / last 加权投票；lr3e-5 组：attention mean、attention_pe mean
+加权投票；BCE 组 @4：三个头 × 三种聚合的加权投票全部，@8：linear ×3、mlp mean、attention mean 加权投票。
+
+合并 42 族（frozen final + LoRA，`analysis.holm_bon_family` 的输出）：
+- k=4：7 个显著好、24 个显著差。好的是 frozen attention mean / last 加权投票，
+  LoRA min 加权、mean argmax、mean 加权、last argmax、last 加权。
+- k=8：3 个显著好（LoRA 三个加权投票，p 都是 0.0042）、31 个显著差。
+- k=16：0 个显著好、29 个显著差。
+
+### 单解 AUC（重标后的 21,104 个候选里评估一半；n = 10,552 个解，题内 AUC 用 822 题）
+
+| 组 | 头 | min：AUC / 题内 AUC | mean：AUC / 题内 AUC | last：AUC / 题内 AUC |
+|---|---|---|---|---|
+| final | linear | 0.7279 / 0.6156 | 0.7142 / 0.6017 | 0.7137 / 0.5992 |
+| final | mlp | 0.6533 / 0.5876 | 0.6750 / 0.5947 | 0.6936 / 0.6052 |
+| final | cnn | 0.6852 / 0.5987 | 0.7021 / 0.6043 | 0.6996 / 0.6185 |
+| final | gru | 0.6814 / 0.5846 | 0.6785 / 0.5782 | 0.6695 / 0.5740 |
+| final | attention | 0.6388 / 0.5845 | 0.6474 / 0.6000 | 0.6579 / 0.6025 |
+| final | attention_pe | 0.6303 / 0.5767 | 0.6304 / 0.5810 | 0.6305 / 0.5761 |
+| **LoRA** | linear | **0.8213 / 0.6957** | **0.8272 / 0.7226** | **0.8440 / 0.7424** |
+
+lr3e-5 和 BCE 组的单解指标（以及 AP、准确率等）见 `kaggle_runs/step1/results_tables.md`。
+
+### 结论：修标签后 LoRA 是否仍胜过多数投票？
+
+**取决于 N 和多重比较的范围；在 README 主张的 N=16 上，不再显著。**
+
+- **N=16（README 原来的主张）**：LoRA 三个加权投票仍高于多数投票 +1.6 到 +2.1 个百分点
+  （原标签下是 +2.1 到 +2.7），95% CI 都不含 0（下限 +0.2 到 +0.5），但**组内 6 个选择器 Holm 校正后
+  p = 0.0584，不显著**；合并 42 族时 p = 0.175–0.257，也不显著。原 README 说"组内 Holm 后三个都显著"，
+  这一点在修标签后不再成立。
+- **N=8**：LoRA 三个加权投票 +2.4 到 +2.9 [CI 下限 +1.6 到 +2.0]，组内和合并 42 族 Holm 后都显著
+  （0.0006 / 0.0042），幅度也最大；同一 N 下 PQM 冻结头（final、lr3e-5）没有一个显著好于多数投票，
+  但 BCE 训练的冻结头有 5 个加权投票在组内 Holm 后显著好（最好 +0.8 [+0.3, +1.3]），所以
+  "只有 LoRA 胜过多数投票"在 N=8 也要限定为与 PQM 冻结头比较。
+- **N=4**：LoRA 6 个选择器全部显著好（组内），最高 +4.8 [+4.1, +5.5]；但冻结的 attention 加权投票
+  （+1.2）和 BCE 的 9 个加权投票在 N=4 上也显著好，"只有 LoRA 胜过多数投票"在 N=4 不成立。
+- N=16 上所有组（含 LoRA）都没有选择器显著好于多数投票。
+- 单解区分能力上 LoRA 依然明显更好：题内 AUC 0.70–0.74，冻结头 0.57–0.62。
+- 注意：LoRA 与所有冻结头一样，其检查点和学习率都是在与训练集题目重叠 99.98% 的 val 上选的（步骤 2）。
+
+**本步 GPU 用量：Kaggle 0 小时；本机 RTX 4060 15.2 分钟。** 本周 Kaggle 累计：0 / 15 小时。
 
 ## 步骤 2：题目重叠（本机 CPU，已运行）
 
@@ -83,38 +161,78 @@ kaggle datasets create -p F:\PRM-kaggle-upload\prm-rerun-inputs -r tar
 结论：重叠不可忽略。README 里推断的情况被实测证实：报告的 held-out 步骤指标几乎全部是
 "已见过的题目的新解法"，不是新题目。按任务要求，步骤 3 需要做。
 
-## 步骤 3：按题切分重新编码 + 重训全部头（**未运行，被步骤 1 的登录问题阻塞**）
+README 已按要求处理（提交 50d4d77）：顶部加了说明，所有基于 val 的数字（held-out AUC、因果、
+LoRA-vs-frozen、BCE、学习率/epoch 的选择依据、seed、2048 tokens、训练预算）加了 11 处
+"*[Validation-based: affected by the train/val question overlap; to be updated after the
+question-grouped re-run.]*" 标注，旧数字没有删。
 
-计划：Kaggle 上 `prepare_data.py split`（默认 `--split_by question`，需要 Internet 下载 Math-Shepherd），
-两张 T4 各编码一半训练集，合并缓存后训练 10 个头（6 个双向 + `gru_causal`、`cnn_causal`、
-`attention_causal`、`attention_pe_causal`），再跑评测链。
+## 步骤 3：按题切分重新编码 + 重训全部头（**未运行；本机 vs Kaggle 的估算，等用户决定**）
 
-GPU 时长估算（**是估算，不是测量**）：
-- 原 RTX 4060 上编码 44 万条约 2.5 小时；在两张 T4 上各编一半，估计每张 1.5–2 小时墙钟时间。
-- 原 4060 上 6 个双向头的训练时间（`results_final/*_efficiency.json`，旧的按 shard 读取加载器）：
-  linear 1,203 s、mlp 3,760 s、cnn 2,849 s、gru 6,322 s、attention 6,185 s、attention_pe 6,914 s，
-  合计 27,233 s ≈ 7.6 小时。4 个因果头按对应双向头估计还要约 6 小时，合计约 13.6 小时的 4060 工作量。
-  两张卡并行、T4 按比 4060 慢 1.2–1.7 倍估计，墙钟约 8–12 小时。
-- 合计约 10–14 GPU 小时，2 个会话（编码 1 个，训练 + 评测 1–2 个）。加上步骤 1，累计约 11–15 小时，低于 20 小时上限。
-- 注意事项：训练缓存约 12 GB，`/kaggle/working` 上限约 20 GB，会话间要通过 kernel 输出传递；
-  两个训练进程各自把 12 GB 装进内存会超出 Kaggle 约 29 GB 的内存，应使用 `--merged_cache ... --mmap`。
+已写好的 Kaggle 脚本（提交 886d15c）：`kaggle_runs/step3_encode/kernel/prm_encode_grouped.py`
+（切分 + 两卡各编一半）、`kaggle_runs/step3_train/prm_train_heads.py`（两卡各训一部分头，
+会话 B：6 个双向头；会话 C：4 个因果头 + `main_eval`、`causal_eval`）、`kaggle_runs/make_kernels.py`。
+batch 不变：一个 16 条轨迹的缓存 shard = 一步（不设 `--batch_size`）。**都还没有提交。**
 
-## 步骤 4：`train_lora.py` 能否断点续训（评估，未运行任何训练）
+### 已测量的本机（RTX 4060）耗时
 
-**不能。** 读代码（`train_lora.py`）可见：
-- 只在**每个 epoch 结束**时保存 adapter 和值头；报告用的设置是 `--epochs 1`，所以整个约 9.5 小时
-  （4060）的过程中途不写任何东西。
-- 不保存优化器（AdamW 动量）、`GradScaler`、RNG 状态，也不保存 DataLoader 的位置（`shuffle=True`，
-  每次运行顺序由 `torch.manual_seed` 决定，但没有跳过已训练批次的逻辑）。
-- 没有 `--resume` 参数；`build_model` 每次都从新的 LoRA 初始化开始。
+- 编码训练集：`F:\LLMproject\precompute_train_fixed.log`：440,094 条 → 27,506 shard，**149.2 分钟**。
+  验证集（LoRA 版，4,445 条）1.5 分钟。
+- 6 个双向头（`results_final/*_efficiency.json`，旧的按 shard 文件读取的加载器，lr 1e-4，早停）：
 
-耗时估算（**估算**）：原 4060 一遍约 9.5 小时；T4 按慢 1.2–1.7 倍估计约 11–16 小时。代码是单卡的
-（没有 DDP），第二张 T4 用不上。所以在 Kaggle 单会话 12 小时上限下大概率跑不完，又因为没有中途
-保存，一旦超时什么都留不下。
+  | 头 | epoch（最佳） | 总时间 | 每 epoch |
+  |---|---|---|---|
+  | linear | 11（6） | 1,203 s | 109 s |
+  | mlp | 30（30） | 3,760 s | 125 s |
+  | cnn | 21（16） | 2,849 s | 136 s |
+  | gru | 27（22） | 6,322 s | 234 s |
+  | attention | 28（23） | 6,185 s | 221 s |
+  | attention_pe | 30（30） | 6,914 s | 230 s |
+  | 合计 | | **27,233 s = 7.6 h** | |
 
-要在 Kaggle 上跑，需要先改：每 N 个批次把 adapter、值头、optimizer、scaler、RNG 状态和
-已完成批次数存到 `/kaggle/working`，加 `--resume` 从中恢复并跳过已训练批次（固定的
-shuffle 生成器保证顺序一致）。改完后预计 **2 个会话**，约 11–16 GPU 小时；另外还要按题切分后的
-`data/train.jsonl`（步骤 3 产出），以及之后用新 adapter 重编码 val 和 BoN 缓存（每个约几十分钟）。
-加上步骤 1、3，总量约 22–31 小时，会超过 20 小时上限和每周约 28 小时的配额，需要分两周或减少内容。
-**等你决定。**
+- 4 个因果头：本机**没有**测量记录（`F:\LLMproject` 里没有 `results_causal`）。
+
+### 估算（不是测量）
+
+共同的不确定性：新切分下早停的 epoch 数会变（最多 30 个 epoch，上限约是 linear 0.9 h、
+attention_pe 1.9 h 每个头）；因果头按对应双向头的时间估计（gru+cnn+attention+attention_pe =
+22,270 s ≈ 6.2 h）；评测链（`main_eval` + `causal_eval`，含 BoN 和单解，还有 val 上的评估）
+参照第 1 步（16 个头 15.2 分钟）估计 0.5–1 小时。
+
+| | 方案 A：本机 RTX 4060 | 方案 B：Kaggle T4 x2 |
+|---|---|---|
+| 编码 | 重新编码 ≈ 2.5 h（实测 149 min）；或**重组旧缓存**（见下），估计 < 0.5 h | 两卡各一半，T4 按比 4060 慢 1.2–1.7 倍估计 ≈ 1.5–2.1 h |
+| 训练 10 个头 | 单卡顺序：7.6 h（实测）+ 6.2 h（估）≈ **13.8 h** | 两卡并行：13.8 h ÷ 2 × 1.2–1.7 ≈ **8.3–11.7 h** 墙钟 |
+| 评测 | 0.5–1 h | 0.5–1 h |
+| 总墙钟 | 重新编码 ≈ 17–17.5 h；重组缓存 ≈ 15 h | ≈ 10.5–15 h，**加上排队**（今天 T4 x2 排了 85 分钟没开始），3 个会话各排一次 |
+| Kaggle 额度 | 0 | ≈ 10.5–15 GPU 小时（按会话时长计）；接近本周 15 h 上限，有超出风险 |
+| 风险 | 本机连续占用约一天；内存 15.9 GB，合并内存缓存（`--merged_cache`）首次合并需要约 2 × 9.2 GB，会超内存，所以本机用原来的按 shard 读取加载器（就是产生上面实测时间的那个）；C 盘只剩约 2.5 GB，临时文件放 F 盘 | T4 比 4060 慢多少没有实测；12 小时会话上限，所以拆成 B、C 两个会话，会话之间靠 kernel 输出传递 9 GB 级缓存；排队时间不可控；下周 LoRA 也要用额度 |
+
+### 一个可以省掉编码的办法（未验证）
+
+本机 `cache/train_fixed`（27,506 shard）+ `cache/val_fixed` 合起来就是 Math-Shepherd 全集，
+shard 按原文件顺序存（第 i 条有效轨迹 = shard i // 16 的第 i % 16 条；`MathShepherdStepDataset`
+跳过了 114 条无法解析的行，需要按同样的规则算出对应关系）。按题重新切分只是把同一批轨迹重新分组，
+所以可以从旧缓存里按轨迹取出 `step_hidden` / `step_mask` / `labels`，按新切分的顺序每 16 条重组成
+新 shard，不用跑编码器。要先做的检查：(1) 新切分的每一行都能在旧文件里按内容找到；(2) 挑几百条
+重新编码，与取出的旧 embedding 比较余弦相似度（同一条轨迹在不同批次里只差 padding，理论上应基本一致）。
+这两项都还没做。
+
+## 步骤 4：`train_lora.py` 断点续训（已实现并本机测试；本周不跑 LoRA）
+
+原来的评估（改代码前）：只在每个 epoch 结束保存 adapter 和值头，报告设置是 `--epochs 1`，
+所以约 9.5 小时（4060）中途不写任何东西；不保存优化器、`GradScaler`、RNG、数据位置；没有 `--resume`。
+
+已改（提交 50d4d77）：
+- 新参数 `--save_every N`（每 N 个批次保存）、`--resume`、`--time_budget_min`（到时保存并以退出码 3 结束）、
+  `--stop_after_batches`（测试用）。
+- `resume_state.pt` 原子写入（先写临时文件再 `os.replace`），内容：adapter（`get_peft_model_state_dict`）、
+  值头、optimizer、scaler、torch / cuda / numpy / python RNG 状态，以及进度（epoch、批次、running loss、
+  已见样本、窗口统计、耗时、loss 历史、记录数、batch size、seed；恢复时检查记录数、batch size、seed 一致）。
+- 每个 epoch 的数据顺序由 `seed * 1000003 + epoch` 的独立生成器决定，恢复时从 `Subset(order[已训批次 × bs:])`
+  继续；DataLoader 用自己的 generator（否则每次创建迭代器会消耗全局 RNG，导致恢复后结果不同）。
+
+本机测试（小编码器，150 条记录，batch 4，2 个 epoch，CPU）：在第 15 个批次中断、以及在第 2 个 epoch
+第 7 个批次中断后 `--resume`，得到的 adapter（17 个张量）、值头和 loss 历史与不中断的运行**逐位相同**。
+第一次测试不相同（loss 3.5017 vs 3.5052），原因是上面说的 DataLoader 消耗全局 RNG，修复后相同。
+
+下周额度重置后再跑。

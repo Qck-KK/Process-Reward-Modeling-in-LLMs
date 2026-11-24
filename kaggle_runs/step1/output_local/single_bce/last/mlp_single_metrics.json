@@ -1,0 +1,17 @@
+{
+  "head": "mlp",
+  "checkpoint": "F:/PRM-kaggle-upload/prm-rerun-inputs\\checkpoints/bce\\mlp_head.pt",
+  "agg": "last",
+  "single_eval_accuracy": 0.684799075126648,
+  "single_eval_calibration_accuracy": 0.6821455359458923,
+  "single_eval_threshold": 1.9532227516174316,
+  "single_eval_balanced_accuracy": 0.529107928276062,
+  "single_eval_roc_auc": 0.6378098130226135,
+  "single_eval_average_precision": 0.42224985361099243,
+  "single_eval_separation": 0.637809693813324,
+  "single_eval_within_question_roc_auc": 0.5859769128870282,
+  "single_eval_within_question_n_questions": 822,
+  "calibration_fraction": 0.5,
+  "split_seed": 42,
+  "n_solutions": 10552
+}

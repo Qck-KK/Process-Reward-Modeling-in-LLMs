@@ -1,0 +1,17 @@
+{
+  "head": "cnn",
+  "checkpoint": "F:/PRM-kaggle-upload/prm-rerun-inputs\\checkpoints/final\\cnn_head.pt",
+  "agg": "mean",
+  "single_eval_accuracy": 0.707733154296875,
+  "single_eval_calibration_accuracy": 0.7059324979782104,
+  "single_eval_threshold": 0.6916265487670898,
+  "single_eval_balanced_accuracy": 0.6087703704833984,
+  "single_eval_roc_auc": 0.7021231055259705,
+  "single_eval_average_precision": 0.49794360995292664,
+  "single_eval_separation": 0.7021230459213257,
+  "single_eval_within_question_roc_auc": 0.6043091953398972,
+  "single_eval_within_question_n_questions": 822,
+  "calibration_fraction": 0.5,
+  "split_seed": 42,
+  "n_solutions": 10552
+}
