@@ -1,0 +1,16 @@
+{
+  "head": "attention",
+  "checkpoint": "checkpoints/final/attention_head.pt",
+  "step_reward_accuracy": 0.7206729054450989,
+  "step_reward_calibration_accuracy": 0.7290995121002197,
+  "step_reward_threshold": -3.6923422813415527,
+  "step_balanced_accuracy": 0.7207159996032715,
+  "step_roc_auc": 0.8003067374229431,
+  "step_average_precision": 0.7889359593391418,
+  "qvalue_ranking_accuracy": 0.9496017378711079,
+  "calibration_fraction": 0.5,
+  "split_seed": 42,
+  "n_calibration_trajectories": 2334,
+  "n_test_trajectories": 2333,
+  "n_trainable_params": 6433281
+}
