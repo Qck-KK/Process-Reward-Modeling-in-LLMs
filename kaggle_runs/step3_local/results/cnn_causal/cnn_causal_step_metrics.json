@@ -1,0 +1,16 @@
+{
+  "head": "cnn_causal",
+  "checkpoint": "checkpoints/causal/cnn_causal_head.pt",
+  "step_reward_accuracy": 0.7128675580024719,
+  "step_reward_calibration_accuracy": 0.7219014763832092,
+  "step_reward_threshold": -3.925168514251709,
+  "step_balanced_accuracy": 0.7105036973953247,
+  "step_roc_auc": 0.7915785312652588,
+  "step_average_precision": 0.7874324917793274,
+  "qvalue_ranking_accuracy": 0.9385952208544533,
+  "calibration_fraction": 0.5,
+  "split_seed": 42,
+  "n_calibration_trajectories": 2334,
+  "n_test_trajectories": 2333,
+  "n_trainable_params": 393601
+}
