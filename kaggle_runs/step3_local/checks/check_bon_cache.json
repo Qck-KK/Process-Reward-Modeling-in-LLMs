@@ -1,0 +1,16 @@
+{
+  "frozen": {
+    "shards": 64,
+    "step_masks_equal": false,
+    "n_steps": 3066,
+    "cos_min": 0.9999581575393677,
+    "cos_mean": 0.9999964833259583,
+    "cos_q0.001": 0.9999801516532898,
+    "steps_below_threshold": 1,
+    "pass": false
+  },
+  "lora": {
+    "error": "encoding exit 1, see bon_lora.log"
+  },
+  "threshold": 0.99996
+}

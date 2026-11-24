@@ -1,0 +1,43 @@
+{
+  "old_train_cache": {
+    "labels_equal": 389971,
+    "labels_prefix_truncated": 50123,
+    "rows_in_file": 440208,
+    "kept_rows": 440094,
+    "skipped_rows": 114,
+    "rows_in_cache": 440094,
+    "shards": 27506
+  },
+  "old_val_cache": {
+    "labels_equal": 3938,
+    "labels_prefix_truncated": 507,
+    "rows_in_file": 4447,
+    "kept_rows": 4445,
+    "skipped_rows": 2,
+    "rows_in_cache": 4445,
+    "shards": 278
+  },
+  "new_train": {
+    "rows": 439988,
+    "kept_rows": 439872,
+    "mapped": 439872,
+    "unmapped_kept_rows": 0,
+    "skipped_rows_matched_to_old_skipped": 116,
+    "skipped_rows_not_in_old_skipped": 0,
+    "from_old_train": 435467,
+    "from_old_val": 4405
+  },
+  "new_val": {
+    "rows": 4667,
+    "kept_rows": 4667,
+    "mapped": 4667,
+    "unmapped_kept_rows": 0,
+    "skipped_rows_matched_to_old_skipped": 0,
+    "skipped_rows_not_in_old_skipped": 0,
+    "from_old_train": 4627,
+    "from_old_val": 40
+  },
+  "old_kept_rows_not_used": 0,
+  "old_skipped_rows_not_used": 0,
+  "pass": true
+}
