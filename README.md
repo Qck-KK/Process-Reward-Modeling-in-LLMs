@@ -23,6 +23,19 @@ about 0.001, which is coarse for large Holm families; the bootstrap scripts now
 default to 20,000, while `run_experiments.py` keeps 2,000 unless given
 `--bootstrap_samples`, so that it reproduces the numbers below.)
 
+> **Validation numbers are affected by train/val question overlap (measured
+> 2026-11).** On the original split files, 4,109 of the 4,110 validation
+> questions also occur in training, and 4,446 of the 4,447 validation rows
+> (99.98%) share their question with a training row (`prepare_data.py overlap`,
+> recorded in `KAGGLE_RUNS.md`). Every number computed on the Math-Shepherd
+> validation set -- held-out step ROC-AUC, causal-prefix scores, the
+> in-distribution single-solution control, LoRA-vs-frozen and BCE/zeta/lr/seed
+> comparisons, the figures -- and the development loss that selected learning
+> rates and early-stopping epochs is therefore marked below as affected by the
+> overlap and to be updated after the question-grouped re-run. The old numbers
+> are kept until then. The GSM8K Best-of-N and GSM8K single-solution numbers do
+> not use the validation set, but the checkpoints they score were chosen on it.
+
 > **Correction pending (2026-11, answer grading).** The Best-of-N candidates
 > were graded with an answer parser that cut gold answers at the thousands
 > comma (`#### 1,200` read as `1`) and read decimals by their fractional part
@@ -45,6 +58,8 @@ default to 20,000, while `run_experiments.py` keeps 2,000 unless given
 **Contextual heads win on held-out step scoring.** Held-out step ROC-AUC, each
 head at `lr=1e-4` with up to 30 epochs and patience 5:
 
+*[Validation-based: affected by the train/val question overlap; to be updated after the question-grouped re-run.]*
+
 | head | params | ROC-AUC [95% CI] |
 |---|---|---|
 | `attention` | 6.43M | **0.8692** [0.8548, 0.8831] |
@@ -62,6 +77,8 @@ position-only baseline by a wide margin, so the frozen representation carries
 step-correctness signal and not just step position. The ranking holds across
 seeds (attention > cnn > mlp for seeds 42, 43 and 44; cnn and mlp are
 indistinguishable at seed 43) and at `lr=3e-5` (below).
+
+*[Validation-based: affected by the train/val question overlap; to be updated after the question-grouped re-run.]*
 
 **Most of that advantage comes from reading future steps.** The encoder is
 causal, but a bidirectional head re-introduces access to later steps. Scoring
@@ -87,7 +104,7 @@ plain `attention`.
 
 **Frozen heads can judge whole solutions in distribution, but not on GSM8K.**
 Scoring a whole solution by its minimum step score, held-out Math-Shepherd
-trajectories reach ROC-AUC 0.72 (`linear`) to 0.87 (`attention`). On Qwen's own
+trajectories reach ROC-AUC 0.72 (`linear`) to 0.87 (`attention`) *[Validation-based: affected by the train/val question overlap; to be updated after the question-grouped re-run.]*. On Qwen's own
 GSM8K candidates every head drops to 0.63-0.72, with `linear` the best at both
 learning rates -- the representation's step-correctness signal does not
 survive the change of generator and task.
@@ -125,6 +142,8 @@ worse than letting the reward reweight a vote.
 **Unfreezing the encoder is what changes that.** LoRA (r=16 on q/k/v/o, one
 pass over the 440k training trajectories) with the same linear value head:
 
+*[Validation-based: affected by the train/val question overlap; to be updated after the question-grouped re-run.]*
+
 | comparison | ROC-AUC difference [95% CI] |
 |---|---|
 | LoRA linear vs frozen linear | **+0.0779** [+0.0636, +0.0927] |
@@ -160,6 +179,8 @@ representation, not the head placed on it.
 **The PQM ranking loss does not beat pointwise BCE here.** Training the same
 heads with per-step binary cross-entropy instead:
 
+*[Validation-based: affected by the train/val question overlap; to be updated after the question-grouped re-run.]*
+
 | head | PQM − BCE, held-out ROC-AUC [95% CI] |
 |---|---|
 | `linear` | −0.0117 [−0.0161, −0.0072] |
@@ -171,7 +192,7 @@ BCE is significantly better for the pointwise heads and equivalent for
 setting that differs from it in the two ways named above, so it bounds rather
 than refutes that claim.
 
-**Learning rate matters as much as architecture.** On corrected data `lr=3e-4`
+**Learning rate matters as much as architecture.** *[Validation-based: affected by the train/val question overlap; to be updated after the question-grouped re-run.]* On corrected data `lr=3e-4`
 is worse than `1e-4` for five of six heads by 0.017-0.048 AUC -- as large as
 most architecture gaps -- and `3e-5` reaches a lower development loss than
 `1e-4` for five of six. Rerunning the entire evaluation chain on the `3e-5`
@@ -187,6 +208,7 @@ matters little: against the default 4, only `linear` at `zeta=2` (−0.004) and
 
 All from `results_final/` (held-out half of the Math-Shepherd validation set,
 heads at `lr=1e-4`); none depends on the Best-of-N labels corrected above.
+*[Validation-based: affected by the train/val question overlap; to be updated after the question-grouped re-run.]*
 
 **Label bias.** Error rate by relative step position and where the first error
 falls -- the reason for the position-only baseline.
@@ -289,7 +311,9 @@ the reported reference rows exactly.
 
 ## Limitations
 
-* **Validation questions also occur in training (inferred, not measured).**
+* **Validation questions also occur in training (now measured: 99.98% of
+  validation rows, see the note at the top and `KAGGLE_RUNS.md`).** The original
+  text, written before the measurement:
   The reported split held out 1% of Math-Shepherd *rows*, and Math-Shepherd
   has many trajectories per question, so the validation trajectories' questions
   are, in all likelihood, almost all also present in training. Held-out step
@@ -301,23 +325,23 @@ the reported reference rows exactly.
   by question by default (seeded hash of the normalised question text);
   `--split_by row` reproduces the old behaviour. No reported number has been
   re-run on a grouped split.
-* **The learning-rate grid has no lower bound.** `3e-5` beats `1e-4` on
+* **The learning-rate grid has no lower bound.** *[Validation-based: affected by the train/val question overlap; to be updated after the question-grouped re-run.]* `3e-5` beats `1e-4` on
   development loss for five heads and the trend is monotone, so the optimum may
   lie lower. The main results keep the pre-specified `1e-4`; the full
   evaluation at `3e-5` shows which conclusions depend on that choice.
 * **The LoRA arm is not compute-matched** (one pass against the frozen arms' up
   to 30 epochs) and uses a single seed. The handicap favours the frozen arms, so
   its advantage is if anything understated -- but its Best-of-N margin is small.
-* **Seeds.** Three seeds were run for `attention`, `cnn` and `mlp` under the
+* **Seeds.** *[Validation-based: affected by the train/val question overlap; to be updated after the question-grouped re-run.]* Three seeds were run for `attention`, `cnn` and `mlp` under the
   final protocol; the other three heads and all ablations rest on one seed.
 * **`max_length=512` truncation.** 8.4% of validation steps are not encoded,
   75% of them error steps, in 507 of 4,445 trajectories. Re-encoding the
-  validation set at 2048 tokens changes every head's AUC by −0.002 to +0.008,
+  validation set at 2048 tokens *[Validation-based: affected by the train/val question overlap; to be updated after the question-grouped re-run.]* changes every head's AUC by −0.002 to +0.008,
   none significant after Holm, and changes no ranking. The in-distribution
   control reads its "fully correct" target from the full labels; the pruning
   analysis classifies trajectories from the encoded steps only, which can count
   a trajectory whose only error was truncated as clean.
-* **Training budget.** Best epochs range from 6 (`linear`) to 30; the two heads
+* **Training budget.** *[Validation-based: affected by the train/val question overlap; to be updated after the question-grouped re-run.]* Best epochs (chosen on validation loss) range from 6 (`linear`) to 30; the two heads
   that stopped at the 30-epoch cap (`mlp`, `attention_pe`) were rerun with a
   60-epoch cap, selected the same epoch-30 checkpoint and early-stopped at 35.
 * **Single encoder, single training corpus.** Math-Shepherd's Monte-Carlo step

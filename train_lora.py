@@ -2,13 +2,15 @@
 import argparse
 import json
 import os
+import random
 import time
 
+import numpy as np
 import torch
 import torch.nn as nn
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, Subset
 from transformers import AutoModel, AutoTokenizer
-from peft import LoraConfig, get_peft_model
+from peft import LoraConfig, get_peft_model, get_peft_model_state_dict, set_peft_model_state_dict
 
 from dataset import MathShepherdStepDataset, collate_fn
 from eval.eval_utils import get_device
@@ -68,6 +70,40 @@ def align_labels(labels, step_mask):
     return labels.masked_fill(~step_mask, -100)
 
 
+RESUME_FILE = "resume_state.pt"
+
+
+def epoch_order(n, seed, epoch):
+    """The shuffled record order of one epoch, a pure function of (seed, epoch), so a
+    resumed run can skip exactly the batches that were already trained."""
+    generator = torch.Generator().manual_seed(seed * 1000003 + epoch)
+    return torch.randperm(n, generator=generator).tolist()
+
+
+def rng_state():
+    return {"torch": torch.get_rng_state(),
+            "cuda": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None,
+            "numpy": np.random.get_state(), "python": random.getstate()}
+
+
+def set_rng_state(state):
+    torch.set_rng_state(state["torch"])
+    if state["cuda"] is not None and torch.cuda.is_available():
+        torch.cuda.set_rng_state_all(state["cuda"])
+    np.random.set_state(state["numpy"])
+    random.setstate(state["python"])
+
+
+def save_resume_state(path, model, head, optimizer, scaler, progress):
+    """Everything needed to continue mid-epoch, written atomically."""
+    state = {"adapter": get_peft_model_state_dict(model), "head": head.state_dict(),
+             "optimizer": optimizer.state_dict(), "scaler": scaler.state_dict(),
+             "rng": rng_state(), "progress": progress}
+    tmp = path + ".tmp"
+    torch.save(state, tmp)
+    os.replace(tmp, path)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--train_file", required=True)
@@ -89,6 +125,17 @@ def main():
     parser.add_argument("--log_every", type=int, default=200)
     parser.add_argument("--save_dir", required=True)
     parser.add_argument("--results_dir", required=True)
+    parser.add_argument("--save_every", type=int, default=0,
+                        help="Write a resumable checkpoint every N batches (0: only at "
+                             "epoch ends and when --time_budget_min runs out).")
+    parser.add_argument("--resume", action="store_true",
+                        help="Continue from <save_dir>/resume_state.pt if it exists.")
+    parser.add_argument("--time_budget_min", type=float, default=0,
+                        help="Save a resumable checkpoint and exit (code 3) once this "
+                             "process has trained this many minutes; 0 = no limit.")
+    parser.add_argument("--stop_after_batches", type=int, default=0,
+                        help="Testing: save and exit (code 3) after this many batches "
+                             "in this process.")
     parser.add_argument("--device", default=None,
                         help="Default: CUDA, then MPS, then CPU. fp16 autocast and loss "
                              "scaling are used on CUDA only.")
@@ -113,25 +160,57 @@ def main():
         dataset.records = dataset.records[:args.max_records]
     print("[lora] {0:,} trajectories from {1}".format(len(dataset), args.train_file))
 
-    loader = DataLoader(
-        dataset, batch_size=args.batch_size, shuffle=True, num_workers=0,
-        collate_fn=lambda b: collate_fn(b, tokenizer, max_length=args.max_length),
-    )
+    n_batches = (len(dataset) + args.batch_size - 1) // args.batch_size
     optimizer = torch.optim.AdamW(
         list(model.parameters()) + list(head.parameters()), lr=args.lr
     )
     scaler = torch.amp.GradScaler(args.device, enabled=use_amp)
 
-    history = {"epoch": [], "train_loss": [], "step": [], "step_loss": []}
+    resume_path = os.path.join(args.save_dir, RESUME_FILE)
+    progress = {"epoch": 0, "batch": 0, "running": 0.0, "seen": 0, "window": 0.0,
+                "window_n": 0, "elapsed_sec": 0.0,
+                "history": {"epoch": [], "train_loss": [], "step": [], "step_loss": []},
+                "n_records": len(dataset), "batch_size": args.batch_size, "seed": args.seed}
+    if args.resume and os.path.exists(resume_path):
+        state = torch.load(resume_path, map_location=args.device, weights_only=False)
+        for key in ("n_records", "batch_size", "seed"):
+            if state["progress"][key] != progress[key]:
+                raise ValueError("resume state has {0}={1}, this run {2}".format(
+                    key, state["progress"][key], progress[key]))
+        set_peft_model_state_dict(model, state["adapter"])
+        head.load_state_dict(state["head"])
+        optimizer.load_state_dict(state["optimizer"])
+        scaler.load_state_dict(state["scaler"])
+        set_rng_state(state["rng"])
+        progress = state["progress"]
+        print("[lora] resumed from {0}: epoch {1}, batch {2}/{3}".format(
+            resume_path, progress["epoch"] + 1, progress["batch"], n_batches), flush=True)
+    history = progress["history"]
+
     if args.device == "cuda":
         torch.cuda.reset_peak_memory_stats()
-    start = time.time()
+    start = time.time() - progress["elapsed_sec"]
+    process_start, process_batches = time.time(), 0
 
-    for epoch in range(args.epochs):
+    def checkpoint():
+        progress["elapsed_sec"] = time.time() - start
+        save_resume_state(resume_path, model, head, optimizer, scaler, progress)
+
+    for epoch in range(progress["epoch"], args.epochs):
         model.train()
         head.train()
-        running, seen, window, window_n = 0.0, 0, 0.0, 0
-        for batch_index, batch in enumerate(loader):
+        order = epoch_order(len(dataset), args.seed, epoch)
+        first = progress["batch"]
+        loader = DataLoader(
+            Subset(dataset, order[first * args.batch_size:]), batch_size=args.batch_size,
+            shuffle=False, num_workers=0,
+            # Its own generator: creating an iterator otherwise draws a base seed from
+            # the global RNG, which would shift dropout after a resume.
+            generator=torch.Generator().manual_seed(args.seed),
+            collate_fn=lambda b: collate_fn(b, tokenizer, max_length=args.max_length),
+        )
+        for offset, batch in enumerate(loader):
+            batch_index = first + offset
             input_ids = batch["input_ids"].to(args.device)
             attention_mask = batch["attention_mask"].to(args.device)
             labels = batch["labels"].to(args.device)
@@ -150,30 +229,46 @@ def main():
             scaler.update()
 
             size = input_ids.shape[0]
-            running += loss.item() * size
-            seen += size
-            window += loss.item() * size
-            window_n += size
+            progress["running"] += loss.item() * size
+            progress["seen"] += size
+            progress["window"] += loss.item() * size
+            progress["window_n"] += size
+            progress["batch"] = batch_index + 1
+            process_batches += 1
             if (batch_index + 1) % args.log_every == 0:
-                print("[epoch {0}/{1}] batch {2}  loss={3:.4f}  "
-                      "elapsed={4:.1f}min".format(
-                          epoch + 1, args.epochs, batch_index + 1,
-                          window / max(window_n, 1), (time.time() - start) / 60),
+                window_loss = progress["window"] / max(progress["window_n"], 1)
+                print("[epoch {0}/{1}] batch {2}/{3}  loss={4:.4f}  "
+                      "elapsed={5:.1f}min".format(
+                          epoch + 1, args.epochs, batch_index + 1, n_batches,
+                          window_loss, (time.time() - start) / 60),
                       flush=True)
-                history["step"].append(epoch + (batch_index + 1) / len(loader))
-                history["step_loss"].append(window / max(window_n, 1))
-                window, window_n = 0.0, 0
-        epoch_loss = running / max(seen, 1)
+                history["step"].append(epoch + (batch_index + 1) / n_batches)
+                history["step_loss"].append(window_loss)
+                progress["window"], progress["window_n"] = 0.0, 0
+            out_of_time = (args.time_budget_min
+                           and time.time() - process_start > args.time_budget_min * 60)
+            stop = args.stop_after_batches and process_batches >= args.stop_after_batches
+            if batch_index + 1 < n_batches and (out_of_time or stop):
+                checkpoint()
+                print("[lora] saved resumable state at epoch {0}, batch {1}/{2} -> {3}; "
+                      "rerun with --resume".format(epoch + 1, batch_index + 1, n_batches,
+                                                   resume_path), flush=True)
+                raise SystemExit(3)
+            if args.save_every and (batch_index + 1) % args.save_every == 0:
+                checkpoint()
+        epoch_loss = progress["running"] / max(progress["seen"], 1)
         history["epoch"].append(epoch + 1)
         history["train_loss"].append(epoch_loss)
         print("[epoch {0}/{1}] train_loss={2:.4f}  elapsed={3:.1f}min".format(
             epoch + 1, args.epochs, epoch_loss, (time.time() - start) / 60), flush=True)
+        progress.update(epoch=epoch + 1, batch=0, running=0.0, seen=0, window=0.0, window_n=0)
 
         model.save_pretrained(os.path.join(args.save_dir, "adapter"))
         torch.save(head.state_dict(), os.path.join(args.save_dir, "value_head.pt"))
         # The same weights under reward_heads.LinearHead's parameter names.
         torch.save({"proj." + k: v for k, v in head.state_dict().items()},
                    os.path.join(args.save_dir, "linear_head.pt"))
+        checkpoint()
 
     elapsed = time.time() - start
     summary = {
