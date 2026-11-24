@@ -303,3 +303,44 @@ train 439,988 行 / 44,712 题，val 4,667 行 / 477 题，共有题目 **0**（
 最小值标准，检查 (b) 不通过，而且即使同批次，本机现在的环境也只是勉强在标准之上（BoN 那组有 1 步略低）。
 0.99996 是 README 在原环境（torch 2.13）下、同批次比较时记录的数，重组缓存必然改变批次组成。
 **等用户决定**（例如：接受按均值/分位数的标准继续重组；或改变标准；或其他）。
+
+### 用户决定（2026-11-24）：修改检查 (b) 的标准，继续重组旧缓存
+
+**新标准**：每条轨迹内各步余弦的最小值 > 0.999（用于发现错位：错位时余弦会远低于此），且全部步的余弦均值
+≥ 0.99999。**修改原因**：原来的 0.99996 是 README 在同一环境、同一批次组成下比较时记录的最小值；
+本检查是跨环境（见下面的更正）并且重新组批（padding 长度不同），fp16 舍入误差的尾部会更宽，
+这个最小值标准不适用于这里，它要发现的错位用每条轨迹的最小值 > 0.999 就能发现。
+
+按新标准：
+- 检查 (b)（重组批次，1,024 条，torch 2.5.1）：所有步的最小值 0.9999396，所以每条轨迹的最小值都 > 0.999；
+  均值 0.9999958 ≥ 0.99999。**通过。**
+- 64 个 shard 同批次诊断（torch 2.5.1）：最小值 0.9999624 > 0.999，均值 0.9999959 ≥ 0.99999。**通过。**
+
+决定：用重组旧缓存，**不重新编码训练集**（让训练缓存与评测用的 BoN 缓存同出原环境）。
+
+**更正**：上面说"原来的编码环境不在本机"是错的。`logs_parallel/lora.log` 显示原来用的是
+`F:\anaconda3\envs\node2`，其中是 Python 3.13.2、torch 2.13.0+cu126、transformers 5.13.1、peft 0.21.0，
+与 README 记录的编码环境一致（我之前只看了 `Training` 环境）。在 node2 里重跑检查 (b) 和同批次诊断时，
+两次都在 GPU 上报内存不足（`CUDA out of memory`，"5.58 GiB free" 却分配 76 MiB 失败），当时系统可用的
+提交内存只剩约 5 GB（正在同时重组缓存），所以没有得到 node2 下的数字；上面的结论都来自 torch 2.5.1。
+
+### BoN 评测缓存实际用的 max_length
+
+- `cache/single_eval_lora_fixed`：**512**。依据：`F:\LLMproject\logs_parallel\lora.log` 第 586 行的命令
+  `precompute_eval_embeddings.py ... --cache_dir cache/single_eval_lora_fixed ... --max_length 512`；
+  shard 0 的各候选步数也与本机按 512 重新编码的结果一致。
+- `cache/single_eval`（冻结编码器）：**未知**。本机没有找到它的编码日志，shard 里只有 `step_hidden`、
+  `step_mask`、`final_correct`，没有 max_length 元数据。能确定的只是它**不是** 512：前 64 个 shard 里有
+  37 个的候选比按 512 编码多出若干步，查过的几个候选文本长 557–629 token，旧缓存保留了 512 token 之后的步。
+- 后果（记录，未处理）：冻结头和 LoRA 头在 GSM8K 上读到的长候选步数不同（冻结缓存对超过 512 token 的候选
+  看到更多步），第 1 步和原报告里 frozen vs LoRA 的 BoN / 单解比较都带着这个差别。
+
+### `CUBLAS_STATUS_NOT_SUPPORTED`（只记录，留给下周 LoRA）
+
+- 现象：`precompute_eval_embeddings.py --lora_path checkpoints/lora/adapter --dtype float16`，
+  `PeftModel.from_pretrained` + `merge_and_unload()` 成功（日志打印 "merged LoRA adapter"），随后第一次前向
+  在 `torch.nn.Linear`（`F.linear`）报 `RuntimeError: CUDA error: CUBLAS_STATUS_NOT_SUPPORTED when calling
+  cublasLtMatmulAlgoGetHeuristic(...)`。同样的脚本不加 `--lora_path`（冻结编码器）在同一环境下正常。
+- 环境：`F:\PRM-kaggle-envs\encvenv`，Python 3.11.15，torch 2.5.1（CUDA 12.1，cuDNN 9.1.0），
+  transformers 5.13.1，peft 0.21.0，accelerate 1.10.1；模型 dtype float16；GPU RTX 4060 8 GB，驱动 610.88。
+- 原来建 LoRA 缓存的环境是 node2（torch 2.13.0+cu126、transformers 5.13.1、peft 0.21.0），没有在 node2 里试。
