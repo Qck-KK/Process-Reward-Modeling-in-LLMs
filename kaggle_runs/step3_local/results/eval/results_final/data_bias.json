@@ -1,0 +1,24 @@
+{
+  "n_trajectories": 4667,
+  "n_calibration_trajectories": 2334,
+  "n_test_trajectories": 2333,
+  "n_steps": 26533,
+  "n_correct_steps": 13716,
+  "n_error_steps": 12817,
+  "correct_rate": 0.5169411676026081,
+  "trajectories_with_positive": 3343,
+  "trajectories_with_negative": 2986,
+  "trajectories_with_both": 1667,
+  "length_min": 0,
+  "length_median": 5.0,
+  "length_mean": 5.685236930847168,
+  "length_max": 21,
+  "first_error_relative_position_mean": 0.3304062179355213,
+  "trajectory_types": {
+    "clean": 1681,
+    "monotone_error": 2924,
+    "recovery": 62
+  },
+  "correct_to_error": 1706,
+  "error_to_correct": 63
+}

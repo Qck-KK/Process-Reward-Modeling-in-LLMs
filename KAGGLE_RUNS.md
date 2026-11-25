@@ -380,3 +380,48 @@ train 439,988 行 / 44,712 题，val 4,667 行 / 477 题，共有题目 **0**（
 | gru_causal | 14 | 9 | True | 3047 s (50.9 min wall) | 2.6046 | 0.7900 | 0.7892 |
 | attention_causal | 8 | 3 | True | 2289 s (38.2 min wall) | 2.6449 | 0.7700 | 0.7609 |
 | attention_pe_causal | 8 | 3 | True | 2356 s (39.4 min wall) | 2.6450 | 0.7746 | 0.7678 |
+
+### 评测（新 val + GSM8K BoN，2026-11-25 02:44–03:25，本机，全部退出码 0）
+
+命令（工作目录 `F:\PRM-kaggle-data\step3\repo`，Training 环境）：
+`python run_experiments.py --only main_eval causal_eval --bootstrap_samples 20000`，共 25 步。
+输出（不含 `*_predictions.pt`）复制到 `kaggle_runs/step3_local/results/eval/`，日志 `eval.log`；
+表格由 `kaggle_runs/step3_local/tools/summarize_eval.py` 生成，完整表见
+`kaggle_runs/step3_local/results_tables.md`。"旧"数字：步骤指标和 val 解答级指标来自本分支已提交的
+`results_final/`（旧的、与 train 重叠的 val）；GSM8K 数字来自步骤 1 本机重打分（`final` 运行）。
+新 val 的 held-out 一半：2,333 条轨迹 / 13,196 步 / 2,332 个解答。
+
+**步骤级 ROC-AUC（新 val vs 旧重叠 val）**
+
+| 头 | 新 val [95% CI] | 旧 val | 差 |
+|---|---|---|---|
+| linear | 0.7690 [0.7530, 0.7845] | 0.7672 | +0.002 |
+| mlp | 0.7885 [0.7728, 0.8040] | 0.8374 | −0.049 |
+| cnn | 0.7970 [0.7805, 0.8131] | 0.8486 | −0.052 |
+| gru | 0.8090 [0.7924, 0.8251] | 0.8527 | −0.044 |
+| attention | 0.8003 [0.7825, 0.8176] | 0.8692 | −0.069 |
+| attention_pe | 0.7914 [0.7735, 0.8086] | 0.8651 | −0.074 |
+
+只有 1,000 个参数不到的 linear 不变；容量越大的头掉得越多，排序也变了：旧 val 上 attention 最好，
+新 val 上 gru 最好。15 对两两比较 Holm 后显著 8 对：linear 低于其余 5 个头；mlp 低于 cnn、gru；
+gru 高于 attention_pe。gru、attention、cnn 之间没有显著差别。
+
+val 解答级 ROC-AUC（agg = min）同样：linear 0.7133（旧 0.7158），其余 0.758–0.784（旧 0.821–0.865）。
+
+**因果头 vs 双向头按前缀打分（步骤 ROC-AUC，Holm family `prefix`，4 对）**：cnn_causal 比 cnn 前缀
+高 +0.0415 [+0.0334, +0.0497]，p_Holm 0.0004；gru、attention、attention_pe 三对不显著
+（−0.0020、+0.0095、+0.0024；p_Holm 1.0、0.215、1.0）。
+
+**GSM8K 单解答（agg = min，calibration 一半）**：整体 ROC-AUC 0.645–0.721，题内 ROC-AUC 0.561–0.615
+（步骤 1 旧头：0.630–0.728、0.577–0.616）。按题切分重训没有让冻结头的题内区分能力变好，
+仍明显低于步骤 1 中 LoRA 的 0.6957–0.7424。
+
+**GSM8K BoN（k = 4/8/16，组内 Holm，每组：双向 36 个选择器、因果 24 个）**
+
+- 双向头：没有任何选择器显著好于多数投票；显著差于多数投票的有 30/36/30 个。最好的是 mlp 和 cnn 的
+  mean + weighted_vote，N=16 时 48.5%（多数投票 49.6%），差 −1.1 [−2.4/−2.6, +0.3/+0.4]，p_Holm 0.2754。
+- 因果头：24/24/24 个选择器全部显著差于多数投票。
+- 与步骤 1（旧头）相比，结论不变：冻结头在 N ≥ 8 时不胜过多数投票。旧头 N=16 有几个 weighted_vote
+  与多数投票持平或略高（attention last +1.2、mean +1.1，均不显著）；新头这些都变成负值。
+
+**这次没有覆盖**：frozen + LoRA 合并的 42 个选择器 Holm family 需要在新切分上重训的 LoRA，留给下周。

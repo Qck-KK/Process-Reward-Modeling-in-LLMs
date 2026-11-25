@@ -1,0 +1,16 @@
+{
+  "head": "mlp",
+  "checkpoint": "checkpoints/final\\mlp_head.pt",
+  "step_reward_accuracy": 0.7068051099777222,
+  "step_reward_calibration_accuracy": 0.7210017442703247,
+  "step_reward_threshold": -3.6495633125305176,
+  "step_balanced_accuracy": 0.7051358222961426,
+  "step_roc_auc": 0.7885186076164246,
+  "step_average_precision": 0.783554196357727,
+  "qvalue_ranking_accuracy": 0.9319333816075308,
+  "calibration_fraction": 0.5,
+  "split_seed": 42,
+  "n_calibration_trajectories": 2334,
+  "n_test_trajectories": 2333,
+  "n_trainable_params": 262657
+}
