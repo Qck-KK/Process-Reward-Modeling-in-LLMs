@@ -379,3 +379,4 @@ train 439,988 行 / 44,712 题，val 4,667 行 / 477 题，共有题目 **0**（
 | cnn_causal | 11 | 6 | True | 1694 s (28.3 min wall) | 2.6279 | 0.7916 | 0.7874 |
 | gru_causal | 14 | 9 | True | 3047 s (50.9 min wall) | 2.6046 | 0.7900 | 0.7892 |
 | attention_causal | 8 | 3 | True | 2289 s (38.2 min wall) | 2.6449 | 0.7700 | 0.7609 |
+| attention_pe_causal | 8 | 3 | True | 2356 s (39.4 min wall) | 2.6450 | 0.7746 | 0.7678 |
