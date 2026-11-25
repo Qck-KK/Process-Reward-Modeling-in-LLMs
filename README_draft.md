@@ -1,0 +1,420 @@
+# Lightweight PRM Reward Heads on a Frozen Encoder
+
+> **Draft (2026-11-25), not yet the README.** Proposed revision of `README.md`
+> after the 2026-11 re-runs: GSM8K Best-of-N re-scored on the re-graded labels
+> (step 1) and all heads retrained on a question-grouped split (step 3). Every
+> new number is taken from the run outputs recorded in `KAGGLE_RUNS.md`
+> (tables: `kaggle_runs/step1/results_tables.md`,
+> `kaggle_runs/step3_local/results_tables.md`). Sections that were not re-run
+> keep their old numbers and their overlap marker.
+
+Trains six lightweight reward heads on top of a frozen Qwen2.5-0.5B step encoder
+with the PQM comparative ranking loss, and asks which head architecture is worth
+the parameters. The heads split into pointwise (`linear`, `mlp`) and contextual
+(`cnn`, `gru`, `attention`), plus `attention_pe`, an order-aware variant added
+after the perturbation analysis, and causal variants of the four contextual heads.
+
+The anchor is *Process Reward Model with Q-Value Rankings* (PQM, Li & Li).
+This repository reuses PQM's loss and its Math-Shepherd training corpus, but
+deviates in two ways that matter: it freezes a 0.5B encoder where PQM fine-tunes
+a 7B one, and it adds an architecture axis that PQM never ablates. A LoRA arm
+tests what the first deviation costs.
+
+**Main finding.** LoRA markedly improves within-question discrimination on GSM8K
+(within-question ROC-AUC 0.70–0.74 vs 0.57–0.62 for the frozen heads trained on
+the same original split; the frozen heads retrained on the grouped split give
+0.56–0.62). At N ≤ 8
+that turns into a significant Best-of-N gain over majority voting; at N = 16 the
+gain is not significant after Holm correction within the LoRA run. No frozen head
+beats majority voting at N ≥ 8, whether trained on the original split or on the
+question-grouped one.
+
+Intervals are 95% paired bootstrap intervals (trajectory-level for step metrics,
+question-level for Best-of-N), 20,000 resamples for every re-run number (2,000
+for the numbers not re-run, which floors a p-value at about 0.001), and
+"significant" means significant after Holm correction within the stated family.
+
+## The validation split shared its questions with training
+
+The reported split held out 1% of Math-Shepherd *rows*. Math-Shepherd has many
+trajectories per question, and on the original files 4,109 of the 4,110
+validation questions also occur in training: 4,446 of the 4,447 validation rows
+(99.98%) share their question with a training row (`prepare_data.py overlap`).
+Held-out step metrics on that split measure new solutions of seen questions,
+and the development loss that chose learning rates and early-stopping epochs
+was computed on it too.
+
+The heads were therefore retrained on a split grouped by question
+(`prepare_data.py split`, the default now: seeded hash of the normalised
+question, val_fraction 0.01, seed 42): 439,988 training rows from 44,712
+questions and 4,667 validation rows from 477 questions, no question shared.
+The parser rejects 116 training rows (the same 114 + 2 records rejected before),
+leaving 439,872. No trajectory was re-encoded: the old caches were regrouped
+into the new split (`kaggle_runs/step3_local/reshard.py`), after checking that
+every new row maps to exactly one old cache row (all 439,872 + 4,667 mapped) and
+that the old embeddings agree with a fresh encoding (see
+[Reproduction notes](#reproduction-notes)). Held-out metrics below use the
+held-out half of the new validation set: 2,333 trajectories, 13,196 steps.
+
+The overlap mainly inflated the larger heads:
+
+| head | params | grouped val ROC-AUC [95% CI] | old (overlapping) val |
+|---|---|---|---|
+| `gru` | 788k | **0.8090** [0.7924, 0.8251] | 0.8527 |
+| `attention` | 6.43M | 0.8003 [0.7825, 0.8176] | 0.8692 |
+| `cnn` | 394k | 0.7970 [0.7805, 0.8131] | 0.8486 |
+| `attention_pe` | 6.43M | 0.7914 [0.7735, 0.8086] | 0.8651 |
+| `mlp` | 263k | 0.7885 [0.7728, 0.8040] | 0.8374 |
+| `linear` | 897 | 0.7690 [0.7530, 0.7845] | 0.7672 |
+| *position-only baseline* | 0 | *0.6394* | *0.6313* |
+| *majority baseline* | 0 | *0.5000* | *0.5000* |
+
+`linear` is unchanged; every other head loses 0.044–0.074, the two 6.4M-parameter
+attention heads the most. The same holds for whole Math-Shepherd solutions
+scored by their minimum step (agg = min): `linear` 0.7133 (old 0.7158), the other
+heads 0.758–0.784 (old 0.821–0.865).
+
+## What the experiments found
+
+**Contextual heads still beat pointwise ones on held-out steps, by less.** On the
+grouped split 8 of the 15 pairwise differences are significant: `linear` is
+below all five other heads, `mlp` is below `cnn` and `gru`, and `gru` is above
+`attention_pe`. `gru`, `attention` and `cnn` cannot be told apart. The old claim
+that `attention` leads does not survive; `gru` has the highest point estimate.
+All heads stay well above the position-only baseline, so the frozen
+representation carries step-correctness signal and not just step position.
+
+**Reading future steps still accounts for part of the advantage.** The encoder
+is causal, but a bidirectional head re-introduces access to later steps. Scoring
+step *t* from the first *t* embeddings only (the setting any online early-exit
+policy faces), on the grouped split:
+
+| head | causal-prefix ROC-AUC [95% CI] | penalty vs full trajectory |
+|---|---|---|
+| `gru` | 0.7920 [0.7772, 0.8062] | −0.0169 |
+| `mlp` | 0.7885 [0.7728, 0.8040] | 0.0000 |
+| `attention_pe` | 0.7722 [0.7558, 0.7882] | −0.0192 |
+| `linear` | 0.7690 [0.7530, 0.7845] | 0.0000 |
+| `attention` | 0.7604 [0.7424, 0.7777] | −0.0399 |
+| `cnn` | 0.7501 [0.7352, 0.7645] | −0.0469 |
+
+10 of the 15 pairwise comparisons are significant. Under prefix scoring the
+263k-parameter `mlp` is indistinguishable from `gru`, and `cnn` falls below
+`linear`. The exactly-zero penalty for the pointwise heads is an invariant,
+asserted in the test suite.
+
+**Training the heads causally helps only `cnn`.** Each causal head, trained under
+the same protocol, against its bidirectional counterpart scored on prefixes
+(Holm within the four pairs):
+
+| pair | prefix | causal | causal − prefix [95% CI] | p_Holm |
+|---|---|---|---|---|
+| `cnn_causal` vs `cnn` | 0.7501 | 0.7916 | **+0.0415** [+0.0334, +0.0497] | 0.0004 |
+| `attention_causal` vs `attention` | 0.7604 | 0.7700 | +0.0095 [−0.0010, +0.0199] | 0.215 |
+| `attention_pe_causal` vs `attention_pe` | 0.7722 | 0.7746 | +0.0024 [−0.0084, +0.0134] | 1.0 |
+| `gru_causal` vs `gru` | 0.7920 | 0.7900 | −0.0020 [−0.0103, +0.0063] | 1.0 |
+
+**Frozen heads judge Math-Shepherd solutions, not GSM8K ones.** On Qwen's own
+GSM8K candidates (agg = min, 10,552 scored candidates), the grouped-split heads
+reach ROC-AUC 0.645–0.721 pooled across questions and 0.561–0.615 within
+questions (mean per-question AUC over 822 questions, the ranking Best-of-N
+uses), with `linear` the best on both. The heads trained on the original split
+gave 0.630–0.728 and 0.577–0.616, so fixing the split did not improve transfer.
+
+**No frozen head beats majority voting at Best-of-N for N ≥ 8.** Reranking 16
+candidates per GSM8K test question sampled from Qwen2.5-0.5B-Instruct
+(temperature 0.7, top-p 0.95; 1,319 questions), graded with the corrected
+answer parser:
+
+| selector | BoN@4 | BoN@8 | BoN@16 |
+|---|---|---|---|
+| oracle (any candidate correct) | 0.574 | 0.687 | 0.7847 [0.7627, 0.8067] |
+| **majority voting** (no reward model) | **0.393** | **0.454** | **0.4958** [0.4685, 0.5224] |
+| random selection | 0.317 | 0.322 | 0.3374 [0.3116, 0.3632] |
+
+Each run has 36 frozen selectors (6 heads × 3 aggregations {min, mean, last} ×
+{highest score, PRM-weighted vote}), Holm-corrected within the run. Counts of
+selectors significantly better / worse than majority voting at N = 4 / 8 / 16:
+
+| run | better | worse |
+|---|---|---|
+| PQM, `lr=1e-4`, original split | 2 / 0 / 0 | 25 / 30 / 28 |
+| PQM, `lr=3e-5`, original split | 2 / 0 / 0 | 24 / 31 / 24 |
+| BCE, original split (18 selectors) | 9 / 5 / 0 | 9 / 9 / 9 |
+| PQM, `lr=1e-4`, **grouped split** | 0 / 0 / 0 | 30 / 36 / 30 |
+| causal heads, **grouped split** (24 selectors) | 0 / 0 / 0 | 24 / 24 / 24 |
+
+The best frozen selector at N = 16 on the original split was `attention`
+PRM-weighted voting, at 0.5080 (last, +0.012 [−0.002, +0.026]) and 0.5072 (mean,
++0.011 [−0.002, +0.025]), both p_Holm 0.785. On the grouped split the best are
+`mlp` and `cnn` mean-aggregated weighted votes at 0.485 (−0.011, p_Holm 0.275).
+Taking the single highest-scoring candidate is always far worse than letting the
+reward reweight a vote (−0.11 to −0.18 at N = 16).
+
+**Unfreezing the encoder is what changes that.** LoRA (r=16 on q/k/v/o, one
+pass over the 440k training trajectories of the original split) with the same
+linear value head. On GSM8K it is the configuration whose within-question
+ROC-AUC is clearly higher: 0.6957 (min), 0.7226 (mean), 0.7424 (last), against
+0.574–0.619 for every frozen head of the original-split runs (PQM at both
+learning rates and BCE). Pooled ROC-AUC is 0.821–0.844.
+
+That turns into a Best-of-N gain when there are few candidates. LoRA
+PRM-weighted voting against majority voting:
+
+| aggregation | BoN@4 | BoN@8 | BoN@16 |
+|---|---|---|---|
+| last | 0.441, +4.8 [+4.1, +5.5] | 0.483, +2.9 [+2.0, +3.7] | 0.517, +2.1 [+0.5, +3.8] |
+| mean | 0.435, +4.2 [+3.6, +4.8] | 0.479, +2.5 [+1.8, +3.1] | 0.512, +1.6 [+0.2, +3.0] |
+| min | 0.432, +3.9 [+3.3, +4.6] | 0.479, +2.4 [+1.6, +3.2] | 0.516, +2.0 [+0.4, +3.6] |
+| p_Holm, within the 6 LoRA selectors | 0.0006 | 0.0006 | 0.0584 |
+| p_Holm, frozen + LoRA family (42 selectors) | 0.0042 | 0.0042 | 0.175–0.257 |
+
+(Differences in accuracy points. At N = 4 all six LoRA selectors, including the
+three highest-score ones, beat majority voting; at N = 8 the three weighted votes
+do.) At N = 16 the bootstrap intervals exclude zero, but no LoRA selector is
+significant after Holm, within the run or in the combined family. So the claim
+is: LoRA beats majority voting at N ≤ 8, and at N = 16 the evidence is not
+enough after correction.
+
+Caveats on this arm: it is not compute-matched (one pass against the frozen arms'
+up to 30 epochs), single seed, and it has not been retrained on the grouped
+split. Its GSM8K numbers do not use the validation set, but the LoRA-vs-frozen
+step-level comparison below does.
+
+*[Validation-based, original split: affected by the train/val question overlap, not re-run.]*
+
+| comparison | ROC-AUC difference [95% CI] |
+|---|---|
+| LoRA linear vs frozen linear | **+0.0779** [+0.0636, +0.0927] |
+| LoRA linear vs frozen attention | −0.0241 [−0.0356, −0.0130] |
+
+What limits a frozen-encoder PRM here is the frozen representation, not the
+head placed on it: better step metrics on frozen features did not buy Best-of-N,
+while adapting the encoder did.
+
+**The PQM ranking loss does not beat pointwise BCE here.**
+*[Validation-based, original split: affected by the train/val question overlap, not re-run.]*
+
+| head | PQM − BCE, held-out ROC-AUC [95% CI] |
+|---|---|
+| `linear` | −0.0117 [−0.0161, −0.0072] |
+| `mlp` | −0.0151 [−0.0220, −0.0084] |
+| `attention` | +0.0008 [−0.0086, +0.0100], n.s. |
+
+On GSM8K Best-of-N the BCE heads are also the only frozen run with selectors
+above majority voting (9 at N = 4, 5 at N = 8, none at N = 16). This is the
+opposite of the anchor paper's central claim, in a setting that differs from
+it in the two ways named above, so it bounds rather than refutes that claim.
+
+**Learning rate and margin.** *[Validation-based, original split: affected by
+the train/val question overlap, not re-run.]* On the original split `lr=3e-4` is
+worse than `1e-4` for five of six heads by 0.017–0.048 AUC, and `3e-5` reaches a
+lower development loss than `1e-4` for five of six; the full `3e-5` evaluation
+(`results_final_lr3e-5/`) reproduced the ranking, the causal collapse, the
+in-distribution control and the Best-of-N failure (GSM8K numbers above). The
+margin `zeta` matters little: against the default 4, only `linear` at `zeta=2`
+(−0.004) and `attention` at `zeta=8` (−0.013) are significantly worse.
+
+## Figures
+
+From the grouped-split run (held-out half of the new validation set, heads at
+`lr=1e-4`), in `kaggle_runs/step3_local/results/eval/results_final/`.
+
+**Label bias.** Error rate by relative step position and where the first error
+falls -- the reason for the position-only baseline.
+
+![Label position bias and first-error position](kaggle_runs/step3_local/results/eval/results_final/data_bias.png)
+
+**Scores around the first error.** Mean standardised Q-value at offsets from
+each trajectory's first error.
+
+![Reward behaviour around the first error](kaggle_runs/step3_local/results/eval/results_final/first_error_boundary.png)
+
+**Future-context sensitivity.** Mean absolute difference between full-trajectory
+and causal-prefix scores; zero for the pointwise heads by construction.
+
+![Future-context sensitivity](kaggle_runs/step3_local/results/eval/results_final/full_vs_causal_scores.png)
+
+**Perturbations.** Change in held-out ROC-AUC when steps are reversed, swapped,
+or masked.
+
+![Deterministic perturbation sensitivity](kaggle_runs/step3_local/results/eval/results_final/perturbation_sensitivity.png)
+
+**Offline pruning.** Safe step savings and error coverage against the
+false-prune rate on clean trajectories, for causal-prefix scores.
+
+![Pruning trade-off](kaggle_runs/step3_local/results/eval/results_final/pruning_tradeoff.png)
+
+Training curves are in `.../results_final/{head}_loss_curve.png`, stratified
+behaviour in `behavior_by_group.png` and detection delay in
+`pruning_detection_delay.png`. The original-split figures remain in
+`results_final/`.
+
+## Causal heads
+
+`reward_heads.py` has causal variants of every contextual head, selected by name
+with `--head` in every script:
+
+| head | change | parameters vs bidirectional |
+|---|---|---|
+| `gru_causal` | unidirectional GRU (`GRUHead(bidirectional=False)`) | fewer (one direction) |
+| `cnn_causal` | convolutions left-padded by `kernel_size-1` | same |
+| `attention_causal` | causal attention mask (step t attends to steps <= t) | same |
+| `attention_pe_causal` | the same with sinusoidal positions | same |
+
+The test suite checks that perturbing steps > t leaves every causal head's
+output at steps <= t unchanged, that the bidirectional heads fail that check,
+and that prefix scoring is a no-op for the causal heads. They were trained on the
+grouped split under the main protocol (results above); on held-out steps they
+reach 0.7700–0.7916 ROC-AUC, and every one of their 24 Best-of-N selectors is
+significantly worse than majority voting at N = 4, 8 and 16.
+
+```bash
+python run_experiments.py --only causal causal_eval   # -> checkpoints/causal/, results_causal/
+```
+
+## Data parsing and what it invalidated
+
+`dataset.py` originally split each Math-Shepherd solution on newlines and
+labelled every line not ending in `+` or `-` as an incorrect step. A step can
+span several lines -- most often the final `Step k: ...\n\n# Answer\n\n42` -- so
+one labelled step became up to three, the extra ones marked wrong. On this
+repository's data that made 13.5% of all error labels spurious and marked 17% of
+fully correct trajectories as containing an error, with the fake errors placed
+just before the final step. Steps are now the spans between `ки` markers in the
+input and each label is the `+`/`-` that replaces its marker; a record whose
+label text is not exactly its input with markers replaced is rejected (114 of
+440,208 training and 2 of 4,447 validation records in the original split; the
+same 116 records in the grouped one).
+
+Every cache, checkpoint and result directory built before the fix is kept only
+as a record, under `archive/` (`RESULTS_MAP.md`).
+
+### Best-of-N answer grading
+
+`prepare_data.py` originally extracted answers with `-?\d+`: the gold answer
+after `####` stopped at the first comma (`1,200` → `1`), and a prediction took
+the last digit run, so `26.00` became `00`. Checked against the official GSM8K
+test set, 327 of 21,104 candidate labels (1.55%) were wrong, in 84 of 1,319
+questions; 302 correct candidates had been marked wrong and 25 wrong ones marked
+correct. The parser now reads the whole number and normalises it.
+`prepare_data.py relabel` writes `data/gsm8k_qwen0.5b_bon16_relabeled.jsonl`
+(old values kept as `*_v0`); the committed original file is left untouched.
+Every Best-of-N and GSM8K single-solution number in this README uses the
+re-graded labels. Under them majority voting gains 0.030 at N=16 (0.4655 →
+0.4958). The pre-correction numbers, including the earlier claim that LoRA beats
+majority voting at N=16 by +0.021 to +0.027 within its run, are superseded.
+
+## Limitations
+
+* **The LoRA arm was not retrained on the grouped split**, is not compute-matched
+  and uses one seed. Its GSM8K results do not depend on the validation set; its
+  step-level comparison with the frozen heads does.
+* **Only the main protocol was re-run on the grouped split.** The BCE, `zeta`,
+  learning-rate, seed and long-context (2048-token) ablations still rest on the
+  overlapping split, and so does the choice of `lr=1e-4` and of the protocol.
+* **The learning-rate grid has no lower bound** on the original split: `3e-5`
+  beat `1e-4` on development loss for five heads.
+* **Seeds.** The grouped-split run uses seed 42 only; the original three-seed
+  check (`attention`, `cnn`, `mlp`) was on the overlapping split.
+* **`max_length=512` truncation.** 8.4% of the original validation steps were
+  not encoded, 75% of them error steps. The grouped split reuses the same
+  512-token caches. On the original split, re-encoding at 2048 tokens changed
+  every head's AUC by −0.002 to +0.008, none significant.
+* **The frozen and LoRA GSM8K caches see different steps for long candidates**
+  (see the max_length note below), which affects candidates longer than 512
+  tokens.
+* **Single encoder, single training corpus.** Math-Shepherd's Monte-Carlo step
+  labels are noisy, and nothing here separates that from the architecture
+  question. Best-of-N uses one generator (Qwen2.5-0.5B-Instruct) on one benchmark.
+
+## Repository layout
+
+Core pipeline:
+
+- `prepare_data.py` — builds the data files: the Math-Shepherd train/validation
+  split (grouped by question by default; `overlap` measures question overlap),
+  the GSM8K Best-of-N candidates, their re-grading and step-format evaluation file
+- `smoke_test.py` — runs every stage below on bundled sample data in minutes
+- `encoder.py` — frozen step encoder; one hidden state per `ки` marker
+- `precompute_embeddings.py`, `precompute_eval_embeddings.py` — build caches;
+  `--lora_path` exports from a LoRA-adapted encoder instead
+- `dataset.py` — Math-Shepherd parser and loader; `collate_fn` aligns labels to
+  the step markers that survive tokenization
+- `reward_heads.py` — the six heads behind one interface, plus causal variants
+  (`*_causal`) of the four contextual ones
+- `pqm_loss.py` — PQM comparative ranking loss, plus the pointwise step-BCE
+  baseline it is compared against
+- `train_from_cache.py` — trains a head from cached embeddings (`--loss pqm|bce`)
+- `cached_steps.py` — in-memory (or memory-mapped) store of a cache, batches
+  of any size or exactly the original shards
+- `train_lora.py` — the LoRA arm: adapters on the encoder plus a value head;
+  resumable from its last checkpoint
+- `run_experiments.py` — resumable driver for every cache-based experiment
+  above, the LoRA arm, and their evaluation
+- `kaggle_runs/` — the 2026-11 re-runs: step-1 re-scoring, the step-3 mapping /
+  re-encoding checks, the re-shard script and the per-head training driver
+
+Evaluation (`eval/`) and analysis (`analysis/`) are unchanged; run them as
+modules from the repository root, for example `python -m eval.eval_step_metrics ...`.
+
+## Getting started
+
+```bash
+pip install -r requirements.txt
+python -m unittest discover -v
+python smoke_test.py
+```
+
+The unit tests need only `torch` and `numpy` and run on CPU in seconds.
+`smoke_test.py` encodes the 150 bundled Math-Shepherd trajectories and 4 GSM8K
+questions with Qwen2.5-0.5B, trains all heads, and runs every evaluation and
+statistical script, Best-of-N and a small LoRA pass (about 2.5 minutes on an
+RTX 4060; `--no_lora` skips the `peft` stage). Its numbers are meaningless by
+design.
+
+To reproduce the experiments:
+
+```bash
+python prepare_data.py split       # -> data/train.jsonl, data/val.jsonl, grouped by question
+python prepare_data.py relabel     # -> data/gsm8k_qwen0.5b_bon16_relabeled.jsonl
+python prepare_data.py convert     # relabeled candidates -> data/single_eval.jsonl
+python precompute_embeddings.py --train_file data/train.jsonl --cache_dir cache/train_fixed
+python precompute_embeddings.py --train_file data/val.jsonl --cache_dir cache/val_fixed
+python precompute_eval_embeddings.py --eval_file data/single_eval.jsonl --cache_dir cache/single_eval
+python run_experiments.py --bootstrap_samples 20000   # --dry_run lists the steps
+```
+
+## Reproduction notes
+
+* **Environments.** Caches and the LoRA arm: torch 2.13.0+cu126,
+  transformers 5.13.1, peft 0.21.0 (Python 3.13.2). Heads and evaluation:
+  torch 2.5.1, CUDA 12.1. Hardware: RTX 4060 8 GB.
+* **Grouped-split run without re-encoding.** `cache/train_fixed` and
+  `cache/val_fixed` of the grouped split are the original caches regrouped by
+  `kaggle_runs/step3_local/reshard.py` (6.7 min; 27,492 + 292 shards of 16
+  trajectories, 2,519,566 + 26,533 steps). A spot check of 4,002 rows found
+  every one bit-identical to its source row. Training all 10 heads took 7.2 h on
+  the RTX 4060 with `--loader shards`, and the evaluation 41 min.
+* **Encoding agreement check.** 1,024 random training rows re-encoded in new
+  random batches of 16 with torch 2.5.1 / transformers 5.13.1: minimum step
+  cosine 0.9999396, mean 0.9999958 against the cache; re-encoding 64 old shards
+  in their original batch composition: minimum 0.9999624, mean 0.9999959.
+  The criterion is per-trajectory minimum step cosine > 0.999 (a misaligned
+  step falls far below that) and mean over all steps ≥ 0.99999. The older
+  figure 0.99996 was a minimum within one environment and one batching, and
+  does not apply to a check across environments with re-formed batches. The
+  check was not repeated in the original torch 2.13 environment.
+* **`max_length` of the GSM8K caches.** `cache/single_eval_lora_fixed`: 512
+  (from the command in the original LoRA log). `cache/single_eval` (frozen
+  heads): 未知 (unknown). No encoding log or metadata survives; the cache keeps
+  steps beyond 512 tokens, so it was not 512. The two caches therefore see
+  different numbers of steps for candidates longer than 512 tokens.
+* **Known issue for the next LoRA run.** Encoding the GSM8K candidates through
+  the LoRA adapter failed with `CUBLAS_STATUS_NOT_SUPPORTED` under Python
+  3.11.15, torch 2.5.1, CUDA 12.1, cuDNN 9.1.0, transformers 5.13.1, peft
+  0.21.0, accelerate 1.10.1, fp16, RTX 4060, driver 610.88. Not yet investigated.
+* Two inputs are committed because they cannot be regenerated identically: the
+  GSM8K candidates were sampled without a fixed seed, and the original
+  train/validation split used an unrecorded shuffle. Everything downstream is
+  deterministic.
