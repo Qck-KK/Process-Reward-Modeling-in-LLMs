@@ -1,0 +1,16 @@
+{
+  "head": "attention_causal",
+  "checkpoint": "checkpoints/causal/attention_causal_head.pt",
+  "step_reward_accuracy": 0.6944528818130493,
+  "step_reward_calibration_accuracy": 0.709979772567749,
+  "step_reward_threshold": -3.2880682945251465,
+  "step_balanced_accuracy": 0.6934471726417542,
+  "step_roc_auc": 0.7699535489082336,
+  "step_average_precision": 0.7608686089515686,
+  "qvalue_ranking_accuracy": 0.9549601737871108,
+  "calibration_fraction": 0.5,
+  "split_seed": 42,
+  "n_calibration_trajectories": 2334,
+  "n_test_trajectories": 2333,
+  "n_trainable_params": 6433281
+}
