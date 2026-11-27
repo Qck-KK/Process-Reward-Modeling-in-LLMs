@@ -436,3 +436,4 @@ attention_pe 在新切分上第 8、11 个 epoch 就早停了，未到 30 的上
 
 | 运行 | epoch | 最佳 epoch | 早停 | 训练时间 | final_eval_loss | 新 val held-out 步骤 ROC-AUC | AP |
 |---|---|---|---|---|---|---|---|
+| bce/linear | 16 | 11 | True | 1755 s (29.5 min wall) | 0.5619 | 0.7803 | 0.7748 |
