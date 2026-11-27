@@ -445,3 +445,4 @@ attention_pe 在新切分上第 8、11 个 epoch 就早停了，未到 30 的上
 | zeta/attention_z8 | 16 | 11 | True | 4393 s (73.3 min wall) | 4.0735 | 0.8045 | 0.7927 |
 | seeds/attention_s43 | 16 | 11 | True | 4678 s (78.1 min wall) | 2.6032 | 0.7952 | 0.7869 |
 | seeds/attention_s44 | 10 | 5 | True | 3159 s (52.7 min wall) | 2.5510 | 0.7968 | 0.7905 |
+| seeds/cnn_s43 | 8 | 3 | True | 1809 s (30.3 min wall) | 2.5667 | 0.8016 | 0.7997 |
