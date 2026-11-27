@@ -441,3 +441,4 @@ attention_pe 在新切分上第 8、11 个 epoch 就早停了，未到 30 的上
 | bce/attention | 8 | 3 | True | 1674 s (28.0 min wall) | 0.5301 | 0.8051 | 0.8066 |
 | zeta/linear_z2 | 16 | 11 | True | 2115 s (35.3 min wall) | 2.0132 | 0.7638 | 0.7560 |
 | zeta/linear_z8 | 16 | 11 | True | 2116 s (35.4 min wall) | 4.7055 | 0.7689 | 0.7609 |
+| zeta/attention_z2 | 8 | 3 | True | 2037 s (34.0 min wall) | 1.8492 | 0.7894 | 0.7744 |
