@@ -425,3 +425,14 @@ val 解答级 ROC-AUC（agg = min）同样：linear 0.7133（旧 0.7158），其
   与多数投票持平或略高（attention last +1.2、mean +1.1，均不显著）；新头这些都变成负值。
 
 **这次没有覆盖**：frozen + LoRA 合并的 42 个选择器 Holm family 需要在新切分上重训的 LoRA，留给下周。
+
+### 冻结头消融重训（按题切分，本机，2026-11-27 起）
+
+用户决定：先跑冻结头的消融（BCE、zeta、seeds、lr），跳过 60 epoch 上限那组（`long`：mlp 和
+attention_pe 在新切分上第 8、11 个 epoch 就早停了，未到 30 的上限）。`train_driver.py --groups bce zeta seeds lr`，
+顺序同 `run_experiments.training_steps`，共 25 次训练；协议同主实验，只改各组的那个变量，`--loader shards`。
+每次训完在新 val 的 held-out 一半上算步骤指标，追加一行并 commit。BCE 行的 `final_eval_loss` 是 BCE 损失，
+不能和 PQM 行比较。训练完后跑 `run_experiments.py --only ablation_eval main_eval_lr3e-5 --bootstrap_samples 20000`。
+
+| 运行 | epoch | 最佳 epoch | 早停 | 训练时间 | final_eval_loss | 新 val held-out 步骤 ROC-AUC | AP |
+|---|---|---|---|---|---|---|---|
