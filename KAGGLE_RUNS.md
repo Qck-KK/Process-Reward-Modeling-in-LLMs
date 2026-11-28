@@ -460,3 +460,4 @@ attention_pe 在新切分上第 8、11 个 epoch 就早停了，未到 30 的上
 | lr/cnn_lr3e-4 | 16 | 11 | True | 2447 s (40.9 min wall) | 2.5431 | 0.8030 | 0.8019 |
 | lr/gru_lr3e-4 | 17 | 12 | True | 4176 s (69.7 min wall) | 2.5492 | 0.8073 | 0.8063 |
 | lr/attention_lr3e-4 | 17 | 12 | True | 4130 s (68.9 min wall) | 2.5714 | 0.7916 | 0.7828 |
+| lr/attention_pe_lr3e-4 | 8 | 3 | True | 2038 s (34.0 min wall) | 2.6335 | 0.7814 | 0.7693 |

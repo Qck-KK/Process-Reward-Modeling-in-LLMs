@@ -1,0 +1,16 @@
+{
+  "head": "attention_pe",
+  "checkpoint": "checkpoints/ablations/lr/attention_pe_lr3e-4_head.pt",
+  "step_reward_accuracy": 0.7150651812553406,
+  "step_reward_calibration_accuracy": 0.7211517095565796,
+  "step_reward_threshold": -2.8972558975219727,
+  "step_balanced_accuracy": 0.7138632535934448,
+  "step_roc_auc": 0.781406819820404,
+  "step_average_precision": 0.7692879438400269,
+  "qvalue_ranking_accuracy": 0.9481535119478639,
+  "calibration_fraction": 0.5,
+  "split_seed": 42,
+  "n_calibration_trajectories": 2334,
+  "n_test_trajectories": 2333,
+  "n_trainable_params": 6433281
+}
