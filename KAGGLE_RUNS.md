@@ -450,3 +450,4 @@ attention_pe 在新切分上第 8、11 个 epoch 就早停了，未到 30 的上
 | seeds/mlp_s43 | 14 | 9 | True | 2470 s (41.3 min wall) | 2.6534 | 0.7918 | 0.7852 |
 | seeds/mlp_s44 | 15 | 10 | True | 2146 s (35.9 min wall) | 2.6477 | 0.7947 | 0.7888 |
 | lr/linear_lr3e-5 | 18 | 13 | True | 2240 s (37.4 min wall) | 2.8376 | 0.7664 | 0.7586 |
+| lr/mlp_lr3e-5 | 16 | 11 | True | 2258 s (37.7 min wall) | 2.6364 | 0.7971 | 0.7952 |
