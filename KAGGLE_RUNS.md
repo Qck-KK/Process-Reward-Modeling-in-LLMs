@@ -556,3 +556,13 @@ ROC-AUC 6/6 显著更高；AP 3/6 显著（都是 2048 更低），另 3 个不�
 第 2 次的 Errno 22 很可能也是同一原因，但没有证实。
 
 没有改代码，没有改系统设置。要继续，需要先腾出内存（关掉不用的程序，或者调大页面文件 / 换到 F 盘），再从冒烟测试重来。
+
+### LoRA：页面文件挪到 F 盘后重跑冒烟测试，通过；正式运行已开始（2026-11-28）
+
+- 用户以管理员身份运行 `F:/PRM-kaggle-data/step3/move_pagefile.ps1`（关闭自动管理，新建 `F:\pagefile.sys` 16,384 / 32,768 MB）。
+  未重启时 F 盘页面文件已生效，C 盘的仍在（5,867 MB），提交内存上限 23.8 → 37.7 GB。
+- 实测 LoRA 进程开训前的提交内存：读入 train.jsonl 后 1.39 GB，加载 fp32 模型后 4.63 GB（峰值 5.55），放上 GPU 后 6.85 GB。
+- 冒烟测试（node2，400 条，100 批）：exit 0，0.7 min，loss 4.5956（第 25 批）→ 2.1547（第 100 批）；用该 adapter 编码 48 条 val、
+  3 条 single_eval 都 exit 0，node2 里没有出现 `CUBLAS_STATUS_NOT_SUPPORTED`。
+- 正式运行：`kaggle_runs/step3_local/run_lora.sh`（报告参数 + `--save_every 2000 --resume`，之后 `run_experiments --only lora lora_eval`）。
+  439,872 条轨迹，109,968 批；前 200 批 1.2 min，按此约 11 小时。日志 `F:/PRM-kaggle-data/step3/lora_train.log`、`lora_eval.log`。
