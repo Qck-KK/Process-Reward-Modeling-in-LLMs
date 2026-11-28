@@ -519,3 +519,16 @@ ROC-AUC 6/6 显著更高；AP 3/6 显著（都是 2048 更低），另 3 个不�
 结果：`kaggle_runs/step3_local/results/eval/results_val2048/`；日志 `F:/PRM-kaggle-data/step3/val2048_rerun.log`（未提交）。
 | long/mlp_e60 | 8 | 3 | True | 1699 s (28.4 min wall) | 2.6595 | 0.7885 | 0.7836 |
 | long/attention_pe_e60 | 11 | 6 | True | 3124 s (52.2 min wall) | 2.5845 | 0.7914 | 0.7774 |
+
+### 60 epoch（`long`）组（按题切分，2026-11-28）
+
+`train_driver.py --groups long` 后跑 `run_experiments.py --only long_eval --bootstrap_samples 20000`，两步都 exit 0（日志
+`F:/PRM-kaggle-data/step3/long_driver.log`、`long_eval.log`，未提交）。两个运行的结果行见上面的训练表。
+
+- mlp_e60：8 个 epoch 早停（最佳第 3 个），final_eval_loss 2.6595；attention_pe_e60：11 个 epoch 早停（最佳第 6 个），2.5845。
+  与 30 epoch 主实验的 epoch 数、最佳 epoch、损失完全相同。
+- `long_eval`（held-out 2,333 条轨迹，13,196 步）：两个头 e30 与 e60 的 ROC-AUC / AP 相同
+  （mlp 0.7885 / 0.7836，attention_pe 0.7914 / 0.7774），差值 +0.0000，p_Holm 1.0。
+- 用 `torch.equal` 比较两组 checkpoint 的每个张量：mlp、attention_pe 都完全相同。`train_from_cache.py` 没有学习率调度器，
+  学习率不变，而且两个头都在第 30 个 epoch 之前就早停了，所以把上限从 30 提到 60 在这个设置下不改变训练。
+- 结果：`kaggle_runs/step3_local/results/eval/results_ablations/long*`。

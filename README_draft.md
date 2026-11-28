@@ -331,10 +331,13 @@ majority voting at N=16 by +0.021 to +0.027 within its run, are superseded.
 * **The LoRA arm was not retrained on the grouped split**, is not compute-matched
   and uses one seed. Its GSM8K results do not depend on the validation set; its
   step-level comparison with the frozen heads does.
-* **Not every ablation was re-run on the grouped split.** BCE, `zeta`,
-  learning rate, seeds and the 2048-token check were; the 60-epoch (`long`)
-  runs were not. The choice of `lr=1e-4` and of the protocol was made on the
-  overlapping split.
+* **All frozen-head ablations were re-run on the grouped split** (BCE, `zeta`,
+  learning rate, seeds, the 60-epoch cap and the 2048-token check), but the
+  choice of `lr=1e-4` and of the protocol was made on the overlapping split.
+* **The 30-epoch cap is not binding.** With the cap raised to 60, `mlp` and
+  `attention_pe` stop early at the same epochs (8 and 11) and give
+  bit-identical checkpoints: training uses a constant learning rate, so the
+  cap only matters for a run that would go past epoch 30.
 * **The learning-rate grid is not conclusive**: on the grouped split `3e-5`
   beats `1e-4` for two heads and loses for one, and there is no point below
   `3e-5`.
