@@ -517,3 +517,4 @@ lr 1e-4 的 6 个头，同一 checkpoint 在 512 缓存和 2048 缓存上打分�
 
 ROC-AUC 6/6 显著更高；AP 3/6 显著（都是 2048 更低），另 3 个不显著。旧切分上同一检查是 −0.002 到 +0.008、都不显著。
 结果：`kaggle_runs/step3_local/results/eval/results_val2048/`；日志 `F:/PRM-kaggle-data/step3/val2048_rerun.log`（未提交）。
+| long/mlp_e60 | 8 | 3 | True | 1699 s (28.4 min wall) | 2.6595 | 0.7885 | 0.7836 |
