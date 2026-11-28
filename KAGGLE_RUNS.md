@@ -458,3 +458,4 @@ attention_pe 在新切分上第 8、11 个 epoch 就早停了，未到 30 的上
 | lr/linear_lr3e-4 | 11 | 6 | True | 1363 s (22.8 min wall) | 2.8403 | 0.7651 | 0.7555 |
 | lr/mlp_lr3e-4 | 14 | 9 | True | 2014 s (33.6 min wall) | 2.6613 | 0.7890 | 0.7850 |
 | lr/cnn_lr3e-4 | 16 | 11 | True | 2447 s (40.9 min wall) | 2.5431 | 0.8030 | 0.8019 |
+| lr/gru_lr3e-4 | 17 | 12 | True | 4176 s (69.7 min wall) | 2.5492 | 0.8073 | 0.8063 |
