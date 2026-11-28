@@ -532,3 +532,27 @@ ROC-AUC 6/6 显著更高；AP 3/6 显著（都是 2048 更低），另 3 个不�
 - 用 `torch.equal` 比较两组 checkpoint 的每个张量：mlp、attention_pe 都完全相同。`train_from_cache.py` 没有学习率调度器，
   学习率不变，而且两个头都在第 30 个 epoch 之前就早停了，所以把上限从 30 提到 60 在这个设置下不改变训练。
 - 结果：`kaggle_runs/step3_local/results/eval/results_ablations/long*`。
+
+## LoRA（按题切分，本机，2026-11-28）：冒烟测试失败，已停下
+
+计划：用 node2（torch 2.13.0+cu126、transformers 5.13.1、peft 0.21.0，原来建 LoRA 缓存的环境）跑
+`run_experiments.py` 的 `lora` 组（`train_lora.py --epochs 1 --batch_size 4 --max_length 512 --lr 1e-4 --zeta 4.0 --seed 42`，
+再用 adapter 编码 val 和 BoN 候选），之后 `lora_eval`。正式跑约 9.5 小时之前先做冒烟测试：`--max_records 400 --save_every 50`，
+输出到 `F:/PRM-kaggle-data/step3/lora_smoke/`（不在仓库里），然后用得到的 adapter 编码 48 条 val、3 条 single_eval。
+
+准备：工作目录里没有 `data/train.jsonl`，建了硬链接 `repo/data/train.jsonl` → `F:/PRM-kaggle-data/step3/data/train.jsonl`
+（按题切分的 train，439,988 行；新旧两个路径都能完整读出 439,988 行）。`data/val.jsonl` 与 `step3/data/val.jsonl` 逐字节相同。
+
+结果：三次尝试都没有走到第一个保存点，所以 adapter 编码那两步都因 `adapter_config.json` 不存在而失败，CUBLAS 问题没有测到。
+1. `FileNotFoundError: data/train.jsonl`（硬链接用 bash 里的 `cmd //c mklink /H` 没建成；改用 PowerShell `New-Item -ItemType HardLink` 建好）。
+2. 读 train.jsonl 时 `OSError: [Errno 22] Invalid argument`（`dataset.py` 第 48 行 `for line in f`）。随后单独用 node2 读两个路径都正常。
+3. 模型加载、`[dataset] skipped 116 unparseable records`、`400 trajectories` 之后，第一个批次报
+   `fatal : Memory allocation failure`，接着 `torch.AcceleratorError: CUDA error: unknown error`（`train_lora.py` 第 70 行 `align_labels`）。
+
+原因判断：系统内存不够，不是 GPU 显存。失败后查到：物理内存 15.9 GB、空闲 6.6 GB；提交内存 22.90 GB / 28.7 GB，
+只剩 5.8 GB；页面文件 `C:\pagefile.sys` 13,062 MB，而 C 盘只剩 6.3 GB。所有进程的私有内存加起来 18.6 GB，
+其中没有遗留的 python 进程，占用分散在 Discord、Edge、Claude 等桌面程序上。GPU 当时只用了 1,244 MiB / 8,188 MiB。
+`train_lora.py` 会先把整个 train.jsonl（763 MB）读进内存再取前 `max_records` 条，所以即使冒烟测试也要按全量数据占内存。
+第 2 次的 Errno 22 很可能也是同一原因，但没有证实。
+
+没有改代码，没有改系统设置。要继续，需要先腾出内存（关掉不用的程序，或者调大页面文件 / 换到 F 盘），再从冒烟测试重来。
