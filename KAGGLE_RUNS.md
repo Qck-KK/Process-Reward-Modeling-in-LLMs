@@ -461,3 +461,36 @@ attention_pe 在新切分上第 8、11 个 epoch 就早停了，未到 30 的上
 | lr/gru_lr3e-4 | 17 | 12 | True | 4176 s (69.7 min wall) | 2.5492 | 0.8073 | 0.8063 |
 | lr/attention_lr3e-4 | 17 | 12 | True | 4130 s (68.9 min wall) | 2.5714 | 0.7916 | 0.7828 |
 | lr/attention_pe_lr3e-4 | 8 | 3 | True | 2038 s (34.0 min wall) | 2.6335 | 0.7814 | 0.7693 |
+
+### 消融评测（按题切分，`ablation_eval` + `main_eval_lr3e-5`，2026-11-28）
+
+25 个消融全部训完，31 步评测全部 exit 0。完整表格见
+`kaggle_runs/step3_local/results_ablations.md`（由 `tools/summarize_ablations.py` 生成）；原始输出在
+`kaggle_runs/step3_local/results/eval/results_ablations/`、`results_final_lr3e-5/`，日志（.gitignore 忽略 *.log，未提交）在
+`F:/PRM-kaggle-data/step3/ablation_driver.log`、`ablation_eval.log`。都是新 val held-out 一半（2,333 条轨迹，13,196 步），bootstrap 20,000。
+
+- **PQM vs BCE**（Holm 族 = 同一个头）：BCE 在三个头上 AUC 都更高。linear 差 −0.0114 [−0.0158, −0.0069]，p_Holm 0.0003；
+  mlp −0.0101 [−0.0176, −0.0024]，p_Holm 0.0208；attention −0.0048 [−0.0126, +0.0031]，p_Holm 0.2330，不显著。
+  AP 三个都显著更低（−0.0129 / −0.0187 / −0.0177，p_Holm 0.0003 / 0.0003 / 0.0030）。与旧切分方向一致。
+- **zeta**（基准 4）：zeta=2 显著更差（linear −0.0052，p_Holm 0.0006；attention −0.0109，p_Holm 0.0092）；
+  zeta=8 与 4 无显著差（z4 − z8：linear +0.0001，p_Holm 0.9134；attention −0.0042，p_Holm 0.5364）。
+  旧切分上显著更差的是 linear z=2 和 attention z=8，新切分上 attention z=8 不再显著。
+- **seeds 42/43/44**（attention、cnn、mlp）：同头三个种子 AUC 跨度 attention 0.7952–0.8003、cnn 0.7970–0.8028、
+  mlp 0.7885–0.7947。族内（同一种子比头）只有 cnn > mlp 在三个种子上都显著（+0.0085 / +0.0098 / +0.0082，
+  p_Holm 0.0072 / 0.0385 / 0.0384）；attention 与 cnn、mlp 在任何种子上都不显著。
+- **学习率**（基准 1e-4，族 = 同一个头）：3e-5 显著好于 1e-4 的有 mlp（+0.0086，p_Holm 0.0036）、cnn（+0.0095，p_Holm 0.0060）；
+  显著差于 1e-4 的有 linear（−0.0026，p_Holm 0.0112）。3e-4 对 1e-4 在 AUC 上没有一个显著。
+  gru、attention、attention_pe 的三个学习率之间只有 attention_pe 3e-5 > 3e-4（+0.0145，p_Holm 0.0048）。
+  开发集损失 3e-5 比 1e-4 低的有 3/6 个头（mlp、cnn、attention_pe），3e-4 比 1e-4 低的 1/6（cnn）。
+- **GSM8K BoN**（Holm 在各 run 内）：BCE 18 个选择器在 k=4/8/16 显著好于多数投票 9/7/0、显著差 9/9/9
+  （旧 run 9/5/0、9/9/9）；BoN@16 最好的是 attention min weighted vote 50.7%（+1.1，p_Holm 0.3402）。
+  lr 3e-5 的 36 个选择器显著好 1/0/0、显著差 28/33/28（旧 run 2/0/0、24/31/24）；BoN@16 最好 cnn mean weighted vote 50.0%（+0.4，p_Holm 1.0）。
+- **lr 3e-5 主评测**：步骤 ROC-AUC 0.7664–0.8105（gru 最高），GSM8K single-solution（min）pooled 0.666–0.716、
+  within-question 0.584–0.616。
+
+### 2048 token 检查：失败，已停
+
+`run_2048.sh` 在消融链结束后启动（11:48:20），编码这一步失败，exit 4。原因：node2 环境在 `HF_HUB_OFFLINE=1` 下找不到
+`Qwen/Qwen2.5-0.5B` 的本地缓存（`LocalEntryNotFoundError`，`~/.cache/huggingface/hub` 下没有 `models--Qwen*`，
+`HF_HOME`/`HF_HUB_CACHE` 未设置）。没有生成任何 2048 缓存（`cache/val_2048` 为空），后面的对比没有运行。
+日志：`F:/PRM-kaggle-data/step3/val2048.log`（未提交）。要继续需要先把模型放进本地缓存（下载约 1 GB）或指定已有的本地模型路径。

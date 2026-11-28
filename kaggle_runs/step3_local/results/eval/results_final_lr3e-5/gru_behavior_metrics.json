@@ -1,0 +1,16 @@
+{
+  "head": "gru",
+  "threshold": -4.041440963745117,
+  "calibration_accuracy": 0.7403464317321777,
+  "n_trajectories": 2333,
+  "n_steps": 13196,
+  "accuracy": 0.7327978014945984,
+  "balanced_accuracy": 0.7308570742607117,
+  "roc_auc": 0.8104593753814697,
+  "average_precision": 0.8019399642944336,
+  "ranking_accuracy": 0.9362780593772628,
+  "first_error_boundary_drop": 0.3930969894540368,
+  "matched_correct_boundary_drop": 0.11527357161570402,
+  "position_controlled_boundary_effect": 0.2778234178383328,
+  "n_error_boundaries": 821
+}

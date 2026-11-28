@@ -1,0 +1,16 @@
+{
+  "head": "attention_pe",
+  "threshold": -3.544078826904297,
+  "calibration_accuracy": 0.7262502908706665,
+  "n_trajectories": 2333,
+  "n_steps": 13196,
+  "accuracy": 0.7165049910545349,
+  "balanced_accuracy": 0.715013861656189,
+  "roc_auc": 0.7958954572677612,
+  "average_precision": 0.7866111993789673,
+  "ranking_accuracy": 0.9585807385952209,
+  "first_error_boundary_drop": 0.4287837012200168,
+  "matched_correct_boundary_drop": 0.16103400959720332,
+  "position_controlled_boundary_effect": 0.2677496916228135,
+  "n_error_boundaries": 821
+}
