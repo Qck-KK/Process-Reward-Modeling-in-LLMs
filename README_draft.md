@@ -332,8 +332,8 @@ majority voting at N=16 by +0.021 to +0.027 within its run, are superseded.
   and uses one seed. Its GSM8K results do not depend on the validation set; its
   step-level comparison with the frozen heads does.
 * **Not every ablation was re-run on the grouped split.** BCE, `zeta`,
-  learning rate and seeds were; the 60-epoch (`long`) runs and the 2048-token
-  check were not. The choice of `lr=1e-4` and of the protocol was made on the
+  learning rate, seeds and the 2048-token check were; the 60-epoch (`long`)
+  runs were not. The choice of `lr=1e-4` and of the protocol was made on the
   overlapping split.
 * **The learning-rate grid is not conclusive**: on the grouped split `3e-5`
   beats `1e-4` for two heads and loses for one, and there is no point below
@@ -343,9 +343,18 @@ majority voting at N=16 by +0.021 to +0.027 within its run, are superseded.
 * **`max_length=512` truncation.** 8.4% of the original validation steps were
   not encoded, 75% of them error steps. The grouped split reuses the same
   512-token caches. On the original split, re-encoding at 2048 tokens changed
-  every head's AUC by −0.002 to +0.008, none significant. The grouped-split
-  re-encoding at 2048 tokens failed (the encoder model was not in the local
-  Hugging Face cache, offline mode) and has not been run.
+  every head's AUC by −0.002 to +0.008, none significant. On the grouped split
+  it matters: the same `lr=1e-4` heads scored on a 2048-token encoding of the
+  new validation set reach a higher step ROC-AUC for every head, by +0.011 to
+  +0.017 (`cnn` +0.0106 … `attention` +0.0172, all p_Holm 0.0006, Holm within
+  each head), while AP moves by −0.005 to +0.004 (lower at 2048 for `linear`,
+  `mlp`, `cnn`, significant; n.s. for the other three). The two arms are not
+  scored on the same steps: 2048 tokens keep 14,318 held-out steps against
+  13,196 at 512, so part of the gain is the longer, later steps that 512 drops.
+  The heads were trained on 512-token caches only.
+  (`kaggle_runs/step3_local/results/eval/results_val2048/`; encoder snapshot
+  `060db649` downloaded 2026-11-28, since the original encoding's snapshot was
+  not in the local cache.)
 * **The frozen and LoRA GSM8K caches see different steps for long candidates**
   (see the max_length note below), which affects candidates longer than 512
   tokens.
