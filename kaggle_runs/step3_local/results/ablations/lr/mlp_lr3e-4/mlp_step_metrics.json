@@ -1,0 +1,16 @@
+{
+  "head": "mlp",
+  "checkpoint": "checkpoints/ablations/lr/mlp_lr3e-4_head.pt",
+  "step_reward_accuracy": 0.7061988711357117,
+  "step_reward_calibration_accuracy": 0.7191272377967834,
+  "step_reward_threshold": -3.4318270683288574,
+  "step_balanced_accuracy": 0.7050688862800598,
+  "step_roc_auc": 0.7890309691429138,
+  "step_average_precision": 0.7849780917167664,
+  "qvalue_ranking_accuracy": 0.9200579290369297,
+  "calibration_fraction": 0.5,
+  "split_seed": 42,
+  "n_calibration_trajectories": 2334,
+  "n_test_trajectories": 2333,
+  "n_trainable_params": 262657
+}
