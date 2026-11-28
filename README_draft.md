@@ -5,7 +5,8 @@
 > (step 1) and all heads retrained on a question-grouped split (step 3). Every
 > new number is taken from the run outputs recorded in `KAGGLE_RUNS.md`
 > (tables: `kaggle_runs/step1/results_tables.md`,
-> `kaggle_runs/step3_local/results_tables.md`). Sections that were not re-run
+> `kaggle_runs/step3_local/results_tables.md`, `kaggle_runs/step3_local/results_ablations.md`;
+> BCE, `zeta`, learning-rate and seed ablations re-run 2026-11-28). Sections that were not re-run
 > keep their old numbers and their overlap marker.
 
 Trains six lightweight reward heads on top of a frozen Qwen2.5-0.5B step encoder
@@ -143,6 +144,8 @@ selectors significantly better / worse than majority voting at N = 4 / 8 / 16:
 | BCE, original split (18 selectors) | 9 / 5 / 0 | 9 / 9 / 9 |
 | PQM, `lr=1e-4`, **grouped split** | 0 / 0 / 0 | 30 / 36 / 30 |
 | causal heads, **grouped split** (24 selectors) | 0 / 0 / 0 | 24 / 24 / 24 |
+| PQM, `lr=3e-5`, **grouped split** | 1 / 0 / 0 | 28 / 33 / 28 |
+| BCE, **grouped split** (18 selectors) | 9 / 7 / 0 | 9 / 9 / 9 |
 
 The best frozen selector at N = 16 on the original split was `attention`
 PRM-weighted voting, at 0.5080 (last, +0.012 [−0.002, +0.026]) and 0.5072 (mean,
@@ -192,28 +195,46 @@ What limits a frozen-encoder PRM here is the frozen representation, not the
 head placed on it: better step metrics on frozen features did not buy Best-of-N,
 while adapting the encoder did.
 
-**The PQM ranking loss does not beat pointwise BCE here.**
-*[Validation-based, original split: affected by the train/val question overlap, not re-run.]*
+**The PQM ranking loss does not beat pointwise BCE here.** Retrained on the
+grouped split (held-out half of the new validation set, 2,333 trajectories,
+bootstrap 20,000, Holm within each head):
 
-| head | PQM − BCE, held-out ROC-AUC [95% CI] |
-|---|---|
-| `linear` | −0.0117 [−0.0161, −0.0072] |
-| `mlp` | −0.0151 [−0.0220, −0.0084] |
-| `attention` | +0.0008 [−0.0086, +0.0100], n.s. |
+| head | PQM − BCE, ROC-AUC [95% CI], p_Holm | PQM − BCE, AP, p_Holm | original split, ROC-AUC |
+|---|---|---|---|
+| `linear` | −0.0114 [−0.0158, −0.0069], 0.0003 | −0.0129, 0.0003 | −0.0117 |
+| `mlp` | −0.0101 [−0.0176, −0.0024], 0.0208 | −0.0187, 0.0003 | −0.0151 |
+| `attention` | −0.0048 [−0.0126, +0.0031], 0.2330 (n.s.) | −0.0177, 0.0030 | +0.0008 (n.s.) |
 
-On GSM8K Best-of-N the BCE heads are also the only frozen run with selectors
-above majority voting (9 at N = 4, 5 at N = 8, none at N = 16). This is the
+On GSM8K Best-of-N the BCE heads are again the only frozen run with selectors
+above majority voting (9 at N = 4, 7 at N = 8, none at N = 16; the best at
+N = 16 is `attention` min weighted vote, 0.507, +1.1, p_Holm 0.340). This is the
 opposite of the anchor paper's central claim, in a setting that differs from
 it in the two ways named above, so it bounds rather than refutes that claim.
 
-**Learning rate and margin.** *[Validation-based, original split: affected by
-the train/val question overlap, not re-run.]* On the original split `lr=3e-4` is
-worse than `1e-4` for five of six heads by 0.017–0.048 AUC, and `3e-5` reaches a
-lower development loss than `1e-4` for five of six; the full `3e-5` evaluation
-(`results_final_lr3e-5/`) reproduced the ranking, the causal collapse, the
-in-distribution control and the Best-of-N failure (GSM8K numbers above). The
-margin `zeta` matters little: against the default 4, only `linear` at `zeta=2`
-(−0.004) and `attention` at `zeta=8` (−0.013) are significantly worse.
+**Learning rate, margin and seeds**, retrained on the grouped split (same
+evaluation; full tables in `kaggle_runs/step3_local/results_ablations.md`).
+
+* *Learning rate.* Against `1e-4`, `3e-5` is significantly better for `mlp`
+  (+0.0086, p_Holm 0.004) and `cnn` (+0.0095, p_Holm 0.006), significantly worse
+  for `linear` (−0.0026, p_Holm 0.011), and not different for `gru`,
+  `attention` and `attention_pe`. `3e-4` is not significantly different from
+  `1e-4` for any head. `3e-5` reaches a lower development loss than `1e-4` for
+  three of six heads (`mlp`, `cnn`, `attention_pe`), `3e-4` for one (`cnn`). On
+  the original split `3e-4` had been worse for five of six heads; that does not
+  survive the grouped split. The full `3e-5` evaluation
+  (`kaggle_runs/step3_local/results/eval/results_final_lr3e-5/`) gives step
+  ROC-AUC 0.766–0.811, GSM8K within-question ROC-AUC 0.584–0.616, and the same
+  Best-of-N failure (table above).
+* *Margin `zeta`.* Against the default 4, `zeta=2` is significantly worse for
+  both heads tested (`linear` −0.0052, p_Holm 0.0006; `attention` −0.0109,
+  p_Holm 0.009); `zeta=8` is not different (`linear` −0.0001, `attention`
+  +0.0042, both n.s.). On the original split the significant cases were
+  `linear` at `zeta=2` and `attention` at `zeta=8`.
+* *Seeds* 42 / 43 / 44 for `attention`, `cnn`, `mlp`: step ROC-AUC ranges
+  0.7952–0.8003, 0.7970–0.8028 and 0.7885–0.7947. Within each seed, `cnn` beats
+  `mlp` significantly in all three (+0.008 to +0.010, p_Holm ≤ 0.039);
+  `attention` is not significantly different from either in any seed. So the
+  head ranking among these three is not stable beyond `cnn` > `mlp`.
 
 ## Figures
 
@@ -310,17 +331,21 @@ majority voting at N=16 by +0.021 to +0.027 within its run, are superseded.
 * **The LoRA arm was not retrained on the grouped split**, is not compute-matched
   and uses one seed. Its GSM8K results do not depend on the validation set; its
   step-level comparison with the frozen heads does.
-* **Only the main protocol was re-run on the grouped split.** The BCE, `zeta`,
-  learning-rate, seed and long-context (2048-token) ablations still rest on the
-  overlapping split, and so does the choice of `lr=1e-4` and of the protocol.
-* **The learning-rate grid has no lower bound** on the original split: `3e-5`
-  beat `1e-4` on development loss for five heads.
-* **Seeds.** The grouped-split run uses seed 42 only; the original three-seed
-  check (`attention`, `cnn`, `mlp`) was on the overlapping split.
+* **Not every ablation was re-run on the grouped split.** BCE, `zeta`,
+  learning rate and seeds were; the 60-epoch (`long`) runs and the 2048-token
+  check were not. The choice of `lr=1e-4` and of the protocol was made on the
+  overlapping split.
+* **The learning-rate grid is not conclusive**: on the grouped split `3e-5`
+  beats `1e-4` for two heads and loses for one, and there is no point below
+  `3e-5`.
+* **Seeds.** Only `attention`, `cnn` and `mlp` have three seeds; every other
+  head, and every other ablation, uses seed 42 only.
 * **`max_length=512` truncation.** 8.4% of the original validation steps were
   not encoded, 75% of them error steps. The grouped split reuses the same
   512-token caches. On the original split, re-encoding at 2048 tokens changed
-  every head's AUC by −0.002 to +0.008, none significant.
+  every head's AUC by −0.002 to +0.008, none significant. The grouped-split
+  re-encoding at 2048 tokens failed (the encoder model was not in the local
+  Hugging Face cache, offline mode) and has not been run.
 * **The frozen and LoRA GSM8K caches see different steps for long candidates**
   (see the max_length note below), which affects candidates longer than 512
   tokens.
