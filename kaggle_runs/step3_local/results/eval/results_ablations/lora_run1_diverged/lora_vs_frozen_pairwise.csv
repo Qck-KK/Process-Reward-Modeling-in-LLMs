@@ -1,0 +1,4 @@
+arm_a,arm_b,roc_auc_diff,roc_auc_diff_ci_low,roc_auc_diff_ci_high,roc_auc_prob_a_better,roc_auc_prob_a_worse,roc_auc_significant,average_precision_diff,average_precision_diff_ci_low,average_precision_diff_ci_high,average_precision_prob_a_better,average_precision_prob_a_worse,average_precision_significant
+lora_linear,frozen_linear,-0.08632612228393555,-0.10348688811063766,-0.06914232671260837,0.0,1.0,True,-0.08324086666107178,-0.10216219872236251,-0.06410648226737976,0.0,1.0,True
+lora_linear,frozen_attention,-0.11764353513717651,-0.13745597749948502,-0.09779441952705384,0.0,1.0,True,-0.11024898290634155,-0.13208793103694916,-0.08832545429468155,0.0,1.0,True
+frozen_linear,frozen_attention,-0.03131741285324097,-0.0430837407708168,-0.01978265196084977,0.0,1.0,True,-0.027008116245269775,-0.04523009955883026,-0.00868488252162937,0.00195,0.99805,True
