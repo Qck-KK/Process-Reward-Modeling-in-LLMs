@@ -566,3 +566,44 @@ ROC-AUC 6/6 显著更高；AP 3/6 显著（都是 2048 更低），另 3 个不�
   3 条 single_eval 都 exit 0，node2 里没有出现 `CUBLAS_STATUS_NOT_SUPPORTED`。
 - 正式运行：`kaggle_runs/step3_local/run_lora.sh`（报告参数 + `--save_every 2000 --resume`，之后 `run_experiments --only lora lora_eval`）。
   439,872 条轨迹，109,968 批；前 200 批 1.2 min，按此约 11 小时。日志 `F:/PRM-kaggle-data/step3/lora_train.log`、`lora_eval.log`。
+
+### LoRA 正式运行：跑完（exit 0），但训练在第 ~74,300 批发散、没有恢复；结果记录，README 不更新，已停下（2026-11-29）
+
+运行：`run_lora.sh`，11-28 21:41 开训，11-29 07:32 训完（590.3 min，峰值显存 2,374 MB，中途没有中断、没有用到 resume），
+07:46 编码 + `lora_eval` 结束。编码：val 4,667 条 → 292 shards（1.4 min），single_eval 21,104 条 → 1,319 shards（6.5 min），
+node2 里没有 CUBLAS 错误。结果拷到 `kaggle_runs/step3_local/results/eval/results_ablations/`（`lora/`、`bon_lora/`、
+`lora_vs_frozen*.json/csv`、`bon_holm_frozen_plus_lora.csv`）。
+
+**训练发散**（`lora_train.log`，每 200 批的滑动 loss）：第 74,000 批 2.1932 → 74,200 批 2.5193 → 74,400 批 3.2593，
+之后一直在 3.07–3.20（第 109,800 批 3.1022），没有回落。发散前（第 10,200–74,000 批）在 2.05–2.39。全 epoch 平均 train_loss 2.5454。
+`step_loss` 里没有 NaN/inf。`resume_state.pt` 每 2,000 批覆盖一次，所以没有发散前的检查点。
+
+对照：原切分上同样参数的 LoRA（`F:/LLMproject/logs_parallel/lora.log`）也有一次跳升——第 90,000 批 2.1607 → 95,000 批 3.1385、
+100,000 批 3.1391，然后 105,000 批 2.4754、110,000 批 2.0887 回落；平均 train_loss 2.3512。也就是说这组参数（lr 1e-4、constant）
+本来就不稳定，原来那次碰巧在 epoch 结束前恢复了，这次没有。
+
+**按题切分 held-out（2,333 条轨迹，13,196 步，bootstrap 20,000，Holm family all，3 对）**：
+
+| arm | step ROC-AUC [95% CI] | AP [95% CI] |
+|---|---|---|
+| lora_linear | 0.6827 [0.6682, 0.6967] | 0.6787 [0.6604, 0.6966] |
+| frozen_linear | 0.7690 [0.7530, 0.7845] | 0.7619 [0.7401, 0.7831] |
+| frozen_attention | 0.8003 [0.7825, 0.8176] | 0.7889 [0.7654, 0.8118] |
+
+| A − B | ROC-AUC 差 [95% CI] | p_Holm | AP 差 | p_Holm |
+|---|---|---|---|---|
+| lora_linear − frozen_linear | −0.0863 [−0.1035, −0.0691] | 0.0003 | −0.0832 | 0.0003 |
+| lora_linear − frozen_attention | −0.1176 [−0.1375, −0.0978] | 0.0003 | −0.1102 | 0.0003 |
+| frozen_linear − frozen_attention | −0.0313 [−0.0431, −0.0198] | 0.0003 | −0.0270 | 0.0040 |
+
+（原切分、原 LoRA：lora_linear − frozen_linear +0.0779。）
+
+**GSM8K BoN（`bon_lora`，6 个选择器，k=1/2/4/8/16）**：majority 32.0 / 32.3 / 39.3 / 45.4 / 49.6，random k=16 33.7，oracle k=16 78.5。
+argmax 在 k=16 只有 29.0–29.8%（低于 random），比 majority 低 19.8–20.5 点；weighted_vote k=16 47.2–47.8%（−1.8 到 −2.4 点）。
+6 个选择器在 k=4/8/16 全部 Holm 显著差于 majority（within-run p_Holm 0.0006–0.0030），k=2 没有显著差别。
+frozen + LoRA 合并 42 个选择器（`bon_holm_frozen_plus_lora.csv`）：k=2 36 个更好（全是冻结头，p_Holm 0.0042）、0 个更差；
+k=4 0 / 36 更差；k=8 0 / 42；k=16 0 / 36。
+
+判断：这次的 LoRA 头是发散后的模型，数字反映的是这次训练失败，不能拿来代替原报告里的 LoRA 结论，也不能说明"按题切分后 LoRA 不如冻结头"。
+所以 README 里 LoRA 部分仍保持"原切分、未重跑"的说法，没有改。要得到可用的按题切分 LoRA 结果，需要重新训练（约 10 小时），
+是否重跑、是否改设置（例如换 seed、加梯度裁剪或学习率调度，但这些都偏离报告参数）留给用户决定。
