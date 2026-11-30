@@ -1,12 +1,14 @@
 # Lightweight PRM Reward Heads on a Frozen Encoder
 
-> **Updated 2026-11-28** after the 2026-11 re-runs: GSM8K Best-of-N re-scored on
-> the re-graded labels (step 1), and all frozen heads and frozen-head ablations
-> retrained on a question-grouped split (step 3). Every new number is taken from
-> the run outputs recorded in `KAGGLE_RUNS.md` (tables:
-> `kaggle_runs/step1/results_tables.md`, `kaggle_runs/step3_local/results_tables.md`,
-> `kaggle_runs/step3_local/results_ablations.md`). Sections that were not re-run
-> (the LoRA arm) keep their old numbers and their overlap marker.
+> **Updated 2026-11-30** after the 2026-11 re-runs: GSM8K Best-of-N re-scored on
+> the re-graded labels (step 1), and all frozen heads, frozen-head ablations and
+> the LoRA arm retrained on a question-grouped split (step 3). On the grouped
+> split the LoRA arm needed gradient clipping (a deviation from its reported
+> settings; see the LoRA section). Every new number is taken from the run outputs
+> recorded in `KAGGLE_RUNS.md` (tables: `kaggle_runs/step1/results_tables.md`,
+> `kaggle_runs/step3_local/results_tables.md`,
+> `kaggle_runs/step3_local/results_ablations.md`). Original-split numbers that
+> are still quoted keep their overlap marker.
 
 Trains six lightweight reward heads on top of a frozen Qwen2.5-0.5B step encoder
 with the PQM comparative ranking loss, and asks which head architecture is worth
@@ -20,14 +22,16 @@ deviates in two ways that matter: it freezes a 0.5B encoder where PQM fine-tunes
 a 7B one, and it adds an architecture axis that PQM never ablates. A LoRA arm
 tests what the first deviation costs.
 
-**Main finding.** LoRA markedly improves within-question discrimination on GSM8K
-(within-question ROC-AUC 0.70–0.74 vs 0.57–0.62 for the frozen heads trained on
-the same original split; the frozen heads retrained on the grouped split give
-0.56–0.62). At N ≤ 8
-that turns into a significant Best-of-N gain over majority voting; at N = 16 the
-gain is not significant after Holm correction within the LoRA run. No frozen head
-beats majority voting at N ≥ 8, whether trained on the original split or on the
-question-grouped one.
+**Main finding.** LoRA markedly improves within-question discrimination on GSM8K:
+within-question ROC-AUC 0.68–0.73 for LoRA retrained on the grouped split
+(0.70–0.74 on the original split), against 0.56–0.62 for the frozen heads
+retrained on the grouped split (0.57–0.62 on the original split). On the grouped
+split LoRA's PRM-weighted votes beat majority voting at N = 4 and N = 8 after
+Holm correction in the combined family of all 42 frozen and LoRA selectors; at
+N = 16 one of them (last-step aggregation) still does. The grouped-split LoRA
+run needed gradient clipping: two runs with the reported settings became
+unstable mid-epoch. No frozen head beats majority voting at N ≥ 8, whether
+trained on the original split or on the question-grouped one.
 
 Intervals are 95% paired bootstrap intervals (trajectory-level for step metrics,
 question-level for Best-of-N), 20,000 resamples for every re-run number (2,000
@@ -154,41 +158,73 @@ Taking the single highest-scoring candidate is always far worse than letting the
 reward reweight a vote (−0.11 to −0.18 at N = 16).
 
 **Unfreezing the encoder is what changes that.** LoRA (r=16 on q/k/v/o, one
-pass over the 440k training trajectories of the original split) with the same
-linear value head. On GSM8K it is the configuration whose within-question
-ROC-AUC is clearly higher: 0.6957 (min), 0.7226 (mean), 0.7424 (last), against
-0.574–0.619 for every frozen head of the original-split runs (PQM at both
-learning rates and BCE). Pooled ROC-AUC is 0.821–0.844.
+pass over the 440k training trajectories) with the same linear value head,
+`lr=1e-4`, constant learning rate, batch 4, seed 42.
+
+*Training on the grouped split needed gradient clipping.* Two runs with exactly
+the reported settings became unstable mid-epoch: the training loss rose from
+about 2.2 to about 3.1 (from batch ~74,300 in the first run and ~40,800 in the
+second, of 109,968) and did not come back, and both LoRA heads ended
+significantly *below* frozen `linear` on the held-out step metric (ROC-AUC
+0.6827 and 0.7431 against 0.7690). The original-split run had shown the same
+kind of jump (batches 90,000–100,000) but recovered before the end of its epoch.
+The grouped-split numbers below come from a third run with
+`--max_grad_norm 1.0`, everything else unchanged. The pre-clipping gradient
+norm is 60–250 throughout, so this clips almost every step (109,919 of
+109,968): in effect it normalises every update, not just the occasional spike.
+Its loss stayed at 2.11–2.32 after the first 8,000 batches (epoch mean 2.2709).
+The two unstable runs are kept under
+`kaggle_runs/step3_local/results/eval/results_ablations/lora_run{1_diverged,2_unstable}/`.
+
+On GSM8K, LoRA is the configuration whose within-question ROC-AUC is clearly
+higher: 0.6772 (min), 0.7109 (mean), 0.7333 (last) on the grouped split
+(original split: 0.6957, 0.7226, 0.7424), against 0.56–0.62 for every frozen
+head retrained on the grouped split and 0.574–0.619 for the original-split
+frozen runs (PQM at both learning rates and BCE). Pooled ROC-AUC is
+0.802–0.830 (original split 0.821–0.844).
 
 That turns into a Best-of-N gain when there are few candidates. LoRA
-PRM-weighted voting against majority voting:
+PRM-weighted voting against majority voting, grouped split (original split in
+the last rows):
 
 | aggregation | BoN@4 | BoN@8 | BoN@16 |
 |---|---|---|---|
-| last | 0.441, +4.8 [+4.1, +5.5] | 0.483, +2.9 [+2.0, +3.7] | 0.517, +2.1 [+0.5, +3.8] |
-| mean | 0.435, +4.2 [+3.6, +4.8] | 0.479, +2.5 [+1.8, +3.1] | 0.512, +1.6 [+0.2, +3.0] |
-| min | 0.432, +3.9 [+3.3, +4.6] | 0.479, +2.4 [+1.6, +3.2] | 0.516, +2.0 [+0.4, +3.6] |
-| p_Holm, within the 6 LoRA selectors | 0.0006 | 0.0006 | 0.0584 |
-| p_Holm, frozen + LoRA family (42 selectors) | 0.0042 | 0.0042 | 0.175–0.257 |
+| last | 0.440, +4.7 [+4.1, +5.4] | 0.484, +2.9 [+2.2, +3.7] | 0.523, +2.7 [+1.2, +4.2] |
+| mean | 0.432, +3.9 [+3.3, +4.5] | 0.476, +2.1 [+1.5, +2.7] | 0.509, +1.4 [+0.2, +2.6] |
+| min | 0.429, +3.6 [+3.0, +4.2] | 0.475, +2.0 [+1.3, +2.7] | 0.516, +2.0 [+0.5, +3.4] |
+| p_Holm, within the 6 LoRA selectors | 0.0006 | 0.0006 | last 0.0025, min 0.0267, mean 0.0347 |
+| p_Holm, frozen + LoRA family (42 selectors) | 0.0042 | 0.0042 | last 0.0060, min 0.0801, mean 0.1388 |
+| original split, diff vs majority | +3.9 to +4.8 | +2.4 to +2.9 | +1.6 to +2.1 |
+| original split, p_Holm within / combined | 0.0006 / 0.0042 | 0.0006 / 0.0042 | 0.0584 / 0.175–0.257 |
 
-(Differences in accuracy points. At N = 4 all six LoRA selectors, including the
-three highest-score ones, beat majority voting; at N = 8 the three weighted votes
-do.) At N = 16 the bootstrap intervals exclude zero, but no LoRA selector is
-significant after Holm, within the run or in the combined family. So the claim
-is: LoRA beats majority voting at N ≤ 8, and at N = 16 the evidence is not
-enough after correction.
+(Differences in accuracy points; majority voting is 0.393 / 0.454 / 0.496.)
+On the grouped split the three weighted votes beat majority voting at N = 4 and
+N = 8 in the combined family. At N = 16 all three are significant within the
+LoRA run, and only last-step aggregation survives the combined family. Taking
+the single highest-scoring candidate helps only at small N: argmax with mean or
+last aggregation beats majority at N = 4 (+2.4, +3.8), and every argmax
+selector is significantly worse at N = 16 (−2.9 to −8.1). So the claim is: LoRA
+beats majority voting at N ≤ 8 by weighted voting, and at N = 16 the evidence
+holds for one of three aggregations after full correction.
 
 Caveats on this arm: it is not compute-matched (one pass against the frozen arms'
-up to 30 epochs), single seed, and it has not been retrained on the grouped
-split. Its GSM8K numbers do not use the validation set, but the LoRA-vs-frozen
-step-level comparison below does.
+up to 30 epochs), single seed, and on the grouped split it uses gradient clipping
+that the frozen heads and the original-split LoRA run did not. Its GSM8K numbers
+do not use the validation set, but the LoRA-vs-frozen step-level comparison below
+does.
 
-*[Validation-based, original split: affected by the train/val question overlap, not re-run.]*
+Grouped split (held-out half of the new validation set, 2,333 trajectories,
+bootstrap 20,000, Holm over these three pairs):
 
-| comparison | ROC-AUC difference [95% CI] |
-|---|---|
-| LoRA linear vs frozen linear | **+0.0779** [+0.0636, +0.0927] |
-| LoRA linear vs frozen attention | −0.0241 [−0.0356, −0.0130] |
+| comparison | ROC-AUC difference [95% CI], p_Holm | AP difference [95% CI], p_Holm | original split, ROC-AUC |
+|---|---|---|---|
+| LoRA linear vs frozen linear | **+0.0518** [+0.0370, +0.0667], 0.0003 | +0.0405 [+0.0196, +0.0611], 0.0003 | +0.0779 [+0.0636, +0.0927] |
+| LoRA linear vs frozen attention | **+0.0204** [+0.0056, +0.0353], 0.0081 | +0.0135 [−0.0077, +0.0346], 0.2183 | −0.0241 [−0.0356, −0.0130] |
+
+(Step ROC-AUC: LoRA linear 0.8208, frozen linear 0.7690, frozen attention 0.8003.
+The original-split column is affected by the train/val question overlap.) On the
+grouped split LoRA is also ahead of frozen `attention` on the step metric,
+which it was not on the original split.
 
 What limits a frozen-encoder PRM here is the frozen representation, not the
 head placed on it: better step metrics on frozen features did not buy Best-of-N,
@@ -327,9 +363,13 @@ majority voting at N=16 by +0.021 to +0.027 within its run, are superseded.
 
 ## Limitations
 
-* **The LoRA arm was not retrained on the grouped split**, is not compute-matched
-  and uses one seed. Its GSM8K results do not depend on the validation set; its
-  step-level comparison with the frozen heads does.
+* **The LoRA arm is not stable with its reported settings.** On the grouped split
+  two of two runs with `lr=1e-4`, a constant learning rate and no clipping
+  became unstable mid-epoch; the reported grouped-split LoRA numbers use
+  `--max_grad_norm 1.0`, which clips essentially every step. Learning-rate
+  schedules, other clipping thresholds and other seeds were not tried. The arm is
+  also not compute-matched and uses one seed. Its GSM8K results do not depend on
+  the validation set; its step-level comparison with the frozen heads does.
 * **All frozen-head ablations were re-run on the grouped split** (BCE, `zeta`,
   learning rate, seeds, the 60-epoch cap and the 2048-token check), but the
   choice of `lr=1e-4` and of the protocol was made on the overlapping split.
@@ -442,14 +482,21 @@ python run_experiments.py --bootstrap_samples 20000   # --dry_run lists the step
   does not apply to a check across environments with re-formed batches. The
   check was not repeated in the original torch 2.13 environment.
 * **`max_length` of the GSM8K caches.** `cache/single_eval_lora_fixed`: 512
-  (from the command in the original LoRA log). `cache/single_eval` (frozen
+  (from the command in the original LoRA log, and the same in the grouped-split
+  re-run). `cache/single_eval` (frozen
   heads): 未知 (unknown). No encoding log or metadata survives; the cache keeps
   steps beyond 512 tokens, so it was not 512. The two caches therefore see
   different numbers of steps for candidates longer than 512 tokens.
-* **Known issue for the next LoRA run.** Encoding the GSM8K candidates through
-  the LoRA adapter failed with `CUBLAS_STATUS_NOT_SUPPORTED` under Python
-  3.11.15, torch 2.5.1, CUDA 12.1, cuDNN 9.1.0, transformers 5.13.1, peft
-  0.21.0, accelerate 1.10.1, fp16, RTX 4060, driver 610.88. Not yet investigated.
+* **Encoding through a LoRA adapter needs the torch 2.13 environment.** It failed
+  with `CUBLAS_STATUS_NOT_SUPPORTED` under Python 3.11.15, torch 2.5.1, CUDA
+  12.1, cuDNN 9.1.0, transformers 5.13.1, peft 0.21.0, accelerate 1.10.1, fp16,
+  RTX 4060, driver 610.88 (not investigated); the grouped-split LoRA run trained
+  and encoded in the torch 2.13.0+cu126 environment without the error
+  (`kaggle_runs/step3_local/run_lora_clip.sh`).
+* **`train_lora.py --resume` on CUDA** failed before 2026-11-30 (`RNG state must
+  be a torch.ByteTensor`: the saved CPU RNG state was loaded onto the GPU); the
+  earlier bit-identical resume test ran on CPU. Fixed; none of the reported runs
+  was interrupted.
 * Two inputs are committed because they cannot be regenerated identically: the
   GSM8K candidates were sampled without a fixed seed, and the original
   train/validation split used an unrecorded shuffle. Everything downstream is
