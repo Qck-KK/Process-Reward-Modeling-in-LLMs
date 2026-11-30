@@ -87,9 +87,11 @@ def rng_state():
 
 
 def set_rng_state(state):
-    torch.set_rng_state(state["torch"])
+    # torch.load(map_location="cuda") moves these ByteTensors to the GPU; the setters
+    # need them on the CPU.
+    torch.set_rng_state(state["torch"].cpu())
     if state["cuda"] is not None and torch.cuda.is_available():
-        torch.cuda.set_rng_state_all(state["cuda"])
+        torch.cuda.set_rng_state_all([s.cpu() for s in state["cuda"]])
     np.random.set_state(state["numpy"])
     random.setstate(state["python"])
 
@@ -136,6 +138,9 @@ def main():
     parser.add_argument("--stop_after_batches", type=int, default=0,
                         help="Testing: save and exit (code 3) after this many batches "
                              "in this process.")
+    parser.add_argument("--max_grad_norm", type=float, default=0,
+                        help="Clip the global gradient norm (adapter + head) to this value "
+                             "after unscaling; 0 = no clipping (the reported setting).")
     parser.add_argument("--device", default=None,
                         help="Default: CUDA, then MPS, then CPU. fp16 autocast and loss "
                              "scaling are used on CUDA only.")
@@ -161,19 +166,25 @@ def main():
     print("[lora] {0:,} trajectories from {1}".format(len(dataset), args.train_file))
 
     n_batches = (len(dataset) + args.batch_size - 1) // args.batch_size
-    optimizer = torch.optim.AdamW(
-        list(model.parameters()) + list(head.parameters()), lr=args.lr
-    )
+    params = list(model.parameters()) + list(head.parameters())
+    optimizer = torch.optim.AdamW(params, lr=args.lr)
+    clip_params = [p for p in params if p.requires_grad]
     scaler = torch.amp.GradScaler(args.device, enabled=use_amp)
 
     resume_path = os.path.join(args.save_dir, RESUME_FILE)
     progress = {"epoch": 0, "batch": 0, "running": 0.0, "seen": 0, "window": 0.0,
                 "window_n": 0, "elapsed_sec": 0.0,
                 "history": {"epoch": [], "train_loss": [], "step": [], "step_loss": []},
-                "n_records": len(dataset), "batch_size": args.batch_size, "seed": args.seed}
+                "n_records": len(dataset), "batch_size": args.batch_size, "seed": args.seed,
+                "max_grad_norm": args.max_grad_norm, "n_clipped": 0, "max_norm_seen": 0.0,
+                "window_clipped": 0, "window_max_norm": 0.0}
     if args.resume and os.path.exists(resume_path):
         state = torch.load(resume_path, map_location=args.device, weights_only=False)
-        for key in ("n_records", "batch_size", "seed"):
+        # Older resume states have no clipping fields: they were unclipped runs.
+        for key, default in (("max_grad_norm", 0), ("n_clipped", 0), ("max_norm_seen", 0.0),
+                             ("window_clipped", 0), ("window_max_norm", 0.0)):
+            state["progress"].setdefault(key, default)
+        for key in ("n_records", "batch_size", "seed", "max_grad_norm"):
             if state["progress"][key] != progress[key]:
                 raise ValueError("resume state has {0}={1}, this run {2}".format(
                     key, state["progress"][key], progress[key]))
@@ -225,6 +236,16 @@ def main():
                             align_labels(labels, step_mask), zeta=args.zeta)
             optimizer.zero_grad()
             scaler.scale(loss).backward()
+            if args.max_grad_norm > 0:
+                scaler.unscale_(optimizer)
+                norm = float(torch.nn.utils.clip_grad_norm_(clip_params, args.max_grad_norm))
+                # A non-finite norm is an fp16 overflow: scaler.step skips that update.
+                if np.isfinite(norm):
+                    progress["window_max_norm"] = max(progress["window_max_norm"], norm)
+                    progress["max_norm_seen"] = max(progress["max_norm_seen"], norm)
+                    if norm > args.max_grad_norm:
+                        progress["n_clipped"] += 1
+                        progress["window_clipped"] += 1
             scaler.step(optimizer)
             scaler.update()
 
@@ -237,11 +258,15 @@ def main():
             process_batches += 1
             if (batch_index + 1) % args.log_every == 0:
                 window_loss = progress["window"] / max(progress["window_n"], 1)
+                clip_note = ("  clipped={0}/{1} max_norm={2:.3f}".format(
+                    progress["window_clipped"], args.log_every, progress["window_max_norm"])
+                    if args.max_grad_norm > 0 else "")
                 print("[epoch {0}/{1}] batch {2}/{3}  loss={4:.4f}  "
-                      "elapsed={5:.1f}min".format(
+                      "elapsed={5:.1f}min{6}".format(
                           epoch + 1, args.epochs, batch_index + 1, n_batches,
-                          window_loss, (time.time() - start) / 60),
+                          window_loss, (time.time() - start) / 60, clip_note),
                       flush=True)
+                progress["window_clipped"], progress["window_max_norm"] = 0, 0.0
                 history["step"].append(epoch + (batch_index + 1) / n_batches)
                 history["step_loss"].append(window_loss)
                 progress["window"], progress["window_n"] = 0.0, 0
@@ -282,6 +307,9 @@ def main():
         "lora_r": args.lora_r,
         "lora_alpha": args.lora_alpha,
         "seed": args.seed,
+        "max_grad_norm": args.max_grad_norm,
+        "n_clipped_steps": progress["n_clipped"],
+        "max_grad_norm_seen": progress["max_norm_seen"],
         "n_lora_params": n_lora,
         "total_train_time_sec": elapsed,
         "peak_mem_mb": (torch.cuda.max_memory_allocated() / 2 ** 20

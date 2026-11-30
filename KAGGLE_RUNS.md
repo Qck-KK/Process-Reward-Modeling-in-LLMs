@@ -646,3 +646,20 @@ k=2 都不显著。frozen + LoRA 42 个选择器合并：k=2 36 个更好（全�
 只是在结束前恢复了。按报告参数（lr 1e-4、恒定学习率、无梯度裁剪）在新切分上没能得到稳定的 LoRA；两次的 LoRA 头都显著差于冻结 linear，
 但都是训练不稳定之后的模型，不能当作"LoRA 本身不如冻结头"的证据。README 的 LoRA 部分仍未改。要继续，需要改训练设置（偏离报告参数），
 由用户决定。
+
+### LoRA 第 3 次：加梯度裁剪（偏离报告参数），已开始（2026-11-30）
+
+用户同意后改 `train_lora.py`：
+- 新参数 `--max_grad_norm`（默认 0 = 不裁剪，即报告设置，原命令行为不变）。>0 时在 `scaler.unscale_` 之后对 adapter + 值头的
+  全局梯度范数做 `clip_grad_norm_`；日志每行多打印本窗口被裁剪的步数和最大范数，`lora_training.json` 记录
+  `max_grad_norm`、`n_clipped_steps`、`max_grad_norm_seen`；resume 时检查 `max_grad_norm` 一致（旧的 resume 文件按 0 处理）。
+- **修了一个原有的 bug**：在 CUDA 上 `--resume` 会报 `TypeError: RNG state must be a torch.ByteTensor`——`torch.load(map_location="cuda")`
+  把保存的 RNG 状态搬到了 GPU 上。步骤 4 的"逐位相同"测试是在 CPU 上做的，所以没暴露；前两次全量运行都没中断，没受影响，
+  但它们万一中断其实无法续训。现在 `set_rng_state` 先 `.cpu()`。
+
+冒烟测试（node2，400 条，`--max_grad_norm 1.0`，第 60 批 `--stop_after_batches` 中断后 `--resume` 续到第 100 批）：exit 3 → exit 0，
+续训正常。裁剪前梯度范数很大：最大 173.27，100 批里 92 批被裁剪（第 1 个窗口 17/25，之后每个窗口 25/25），train_loss 2.8387。
+也就是说阈值 1.0 在这里几乎每步都生效，效果接近把每步梯度归一化，不只是截掉偶发的尖峰。
+
+正式运行：`kaggle_runs/step3_local/run_lora_clip.sh`（= `run_lora.sh` + `--max_grad_norm 1.0`）。第 2 次的输出都改名为 `*_run2_unstable`
+（工作目录的 checkpoint、results、两个 LoRA 缓存、三个日志）。约 10 小时，之后自动编码 + `lora_eval`。
