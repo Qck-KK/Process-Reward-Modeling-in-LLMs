@@ -731,3 +731,10 @@ k=8 0 / 36（最好 mlp mean weighted_vote 0.4420，−1.2，p 0.0036）；k=16 
 frozen512 + LoRA 42 个合并：k=2 42 更好；k=4 5 / 31；k=8 3 / 37；k=16 1 / 34。合并后更好的全部是 LoRA：weighted_vote k=4 三个、
 k=8 三个、last weighted_vote k=16（+2.7，p 0.0060），argmax k=4 mean / last。
 结论不变：冻结头在同样 512 截断下也没有任何选择器在 k ≥ 4 超过多数投票，LoRA 的结论不依赖截断差异。
+
+### LoRA seeds 43 / 44（同第 3 次设置，裁剪 1.0），已开始（2026-12-01）
+
+`kaggle_runs/step3_local/run_lora_seeds.sh`：每个 seed 训练（可续训）→ 用 adapter 编码 val 与 GSM8K（512）→ 单解 min/mean/last →
+BoN → frozen512 + 该 seed LoRA 的 42 选择器 Holm；两个 seed 都完成后，lora_s42/43/44 与冻结 linear/attention 的步级比较（10 对，Holm all）。
+每个 seed 约 10 小时，串行，共约 20 小时。日志 `F:/PRM-kaggle-data/step3/lora_s{43,44}_{train,eval}.log`、`lora_seeds_compare.log`、
+`lora_seeds_chain.log`。
