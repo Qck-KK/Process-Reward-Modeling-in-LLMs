@@ -1,0 +1,17 @@
+{
+  "head": "linear",
+  "checkpoint": "checkpoints/ablations/lora_s44/linear_head.pt",
+  "agg": "mean",
+  "single_eval_accuracy": 0.762793779373169,
+  "single_eval_calibration_accuracy": 0.7679113149642944,
+  "single_eval_threshold": 2.089137554168701,
+  "single_eval_balanced_accuracy": 0.7314319610595703,
+  "single_eval_roc_auc": 0.8089725375175476,
+  "single_eval_average_precision": 0.6411938667297363,
+  "single_eval_separation": 0.8089725375175476,
+  "single_eval_within_question_roc_auc": 0.7068399690417912,
+  "single_eval_within_question_n_questions": 822,
+  "calibration_fraction": 0.5,
+  "split_seed": 42,
+  "n_solutions": 10552
+}
