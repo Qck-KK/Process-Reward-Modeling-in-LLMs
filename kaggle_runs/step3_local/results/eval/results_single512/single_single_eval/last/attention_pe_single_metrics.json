@@ -1,0 +1,17 @@
+{
+  "head": "attention_pe",
+  "checkpoint": "checkpoints/final/attention_pe_head.pt",
+  "agg": "last",
+  "single_eval_accuracy": 0.7045109868049622,
+  "single_eval_calibration_accuracy": 0.7048900723457336,
+  "single_eval_threshold": -1.197110652923584,
+  "single_eval_balanced_accuracy": 0.5969637036323547,
+  "single_eval_roc_auc": 0.692398190498352,
+  "single_eval_average_precision": 0.48827242851257324,
+  "single_eval_separation": 0.692398190498352,
+  "single_eval_within_question_roc_auc": 0.5892392240120257,
+  "single_eval_within_question_n_questions": 822,
+  "calibration_fraction": 0.5,
+  "split_seed": 42,
+  "n_solutions": 10552
+}

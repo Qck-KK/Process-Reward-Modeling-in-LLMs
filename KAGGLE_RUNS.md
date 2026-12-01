@@ -711,3 +711,23 @@ k=8 3 / 37；k=16 1（LoRA last weighted_vote）/ 32。
 
 判断：加裁剪后在按题切分上得到了稳定的 LoRA，结论方向和原报告一致（LoRA 的题内区分度明显高于冻结头，小 N 的 BoN 超过多数投票），
 数值比原切分略低。这是偏离报告参数的结果（每步都裁剪），在 README 里注明。
+
+### GSM8K：冻结头改用 512 截断的缓存，和 LoRA 同条件对比（2026-12-01）
+
+问题：冻结头的 GSM8K 缓存 `cache/single_eval` 的 max_length 未知（不是 512），LoRA 的是 512，长候选两边看到的步数不同。
+- 用冻结编码器（node2）重新编码：`precompute_eval_embeddings.py --eval_file data/single_eval.jsonl --cache_dir cache/single_eval_512
+  --batch_size 16 --max_length 512 --dtype float16`，exit 0，21,104 条 → 1,319 shards，6.5 min（新目录，没有覆盖旧缓存；不是训练集）。
+- 有效步数：`single_eval_512` 166,703，与 `single_eval_lora_fixed` 完全相同；旧 `single_eval` 173,735（多 7,032 步）。
+- 打分：`kaggle_runs/step3_local/run_single512.sh`（冻结头 = 按题切分的 `checkpoints/final`），exit 0。
+  结果在 `kaggle_runs/step3_local/results/eval/results_single512/`，日志 `F:/PRM-kaggle-data/step3/single512.log`。
+
+**单解题内 ROC-AUC（512 缓存 / 旧缓存）**，6 个冻结头：
+- min：0.5468–0.6036 / 0.5611–0.6152；mean：0.5515–0.5888 / 0.5608–0.5998；last：0.5453–0.5927 / 0.5585–0.5987。
+- 每个头、每种聚合在 512 缓存上都更低（−0.006 到 −0.015）；pooled ROC-AUC 也都更低。
+- LoRA（512）：0.6772 / 0.7109 / 0.7333。所以同条件下 LoRA 的题内优势还略大于之前的比较。
+
+**BoN（冻结头，512 缓存，36 个选择器，within-run Holm）**：k=4 0 更好 / 31 更差（最好 linear mean weighted_vote 0.3919，−0.1，p 0.7391）；
+k=8 0 / 36（最好 mlp mean weighted_vote 0.4420，−1.2，p 0.0036）；k=16 0 / 33（最好 mlp mean weighted_vote 0.4867，−0.9，p 0.2730）。
+frozen512 + LoRA 42 个合并：k=2 42 更好；k=4 5 / 31；k=8 3 / 37；k=16 1 / 34。合并后更好的全部是 LoRA：weighted_vote k=4 三个、
+k=8 三个、last weighted_vote k=16（+2.7，p 0.0060），argmax k=4 mean / last。
+结论不变：冻结头在同样 512 截断下也没有任何选择器在 k ≥ 4 超过多数投票，LoRA 的结论不依赖截断差异。

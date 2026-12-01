@@ -1,0 +1,17 @@
+{
+  "head": "linear",
+  "checkpoint": "checkpoints/final/linear_head.pt",
+  "agg": "last",
+  "single_eval_accuracy": 0.6960765719413757,
+  "single_eval_calibration_accuracy": 0.6932334899902344,
+  "single_eval_threshold": -2.0843818187713623,
+  "single_eval_balanced_accuracy": 0.5611380338668823,
+  "single_eval_roc_auc": 0.7032110691070557,
+  "single_eval_average_precision": 0.48514673113822937,
+  "single_eval_separation": 0.7032110691070557,
+  "single_eval_within_question_roc_auc": 0.5987038003040563,
+  "single_eval_within_question_n_questions": 822,
+  "calibration_fraction": 0.5,
+  "split_seed": 42,
+  "n_solutions": 10552
+}
