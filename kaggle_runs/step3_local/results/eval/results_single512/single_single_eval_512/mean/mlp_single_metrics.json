@@ -1,0 +1,17 @@
+{
+  "head": "mlp",
+  "checkpoint": "checkpoints/final/mlp_head.pt",
+  "agg": "mean",
+  "single_eval_accuracy": 0.6872630715370178,
+  "single_eval_calibration_accuracy": 0.6867892146110535,
+  "single_eval_threshold": -0.522357165813446,
+  "single_eval_balanced_accuracy": 0.5371007919311523,
+  "single_eval_roc_auc": 0.6441410183906555,
+  "single_eval_average_precision": 0.43424004316329956,
+  "single_eval_separation": 0.644140899181366,
+  "single_eval_within_question_roc_auc": 0.568210922793424,
+  "single_eval_within_question_n_questions": 822,
+  "calibration_fraction": 0.5,
+  "split_seed": 42,
+  "n_solutions": 10552
+}

@@ -1,12 +1,16 @@
 import glob
+import json
 import os
 
 import torch
 
-from reward_heads import REWARD_HEADS
+from reward_heads import REPORTED_HEADS, REWARD_HEADS
 
 
 HEAD_CHOICES = sorted(REWARD_HEADS.keys())
+# Default of the scripts that loop over heads: the six reported heads only, so
+# the causal variants (which have no reported checkpoints) are opt-in.
+DEFAULT_HEADS = list(REPORTED_HEADS)
 
 
 def get_device(device=None):
@@ -43,6 +47,28 @@ def load_step_cache_labels(cache_dir: str):
         for x in mask_list
     ])
     return labels, step_mask
+
+
+def load_final_correct(eval_file: str) -> torch.Tensor:
+    """final_correct per candidate from a single_eval.jsonl, in file order.
+
+    Candidate caches store the labels they were built with; reading them from
+    the eval file instead lets a cache be reused after the candidates are
+    re-graded (`prepare_data.py relabel`), since the steps it encodes do not
+    change.
+    """
+    with open(eval_file, encoding="utf-8") as f:
+        return torch.tensor([int(json.loads(line)["final_correct"]) for line in f if line.strip()])
+
+
+def override_labels(cached: torch.Tensor, eval_file: str) -> torch.Tensor:
+    labels = load_final_correct(eval_file)
+    if labels.numel() != cached.numel():
+        raise RuntimeError("eval_file has {0} candidates, cache {1}".format(
+            labels.numel(), cached.numel()))
+    changed = int((labels != cached.long().cpu()).sum())
+    print("[labels] final_correct from {0}; {1} differ from the cache".format(eval_file, changed))
+    return labels.to(cached.device)
 
 
 def deterministic_example_split(n_examples: int, calibration_fraction: float = 0.5, seed: int = 42):
@@ -104,6 +130,30 @@ def roc_auc(scores: torch.Tensor, labels: torch.Tensor) -> float:
     positive_rank_sum = ranks[sorted_labels == 1].sum()
     auc = (positive_rank_sum - n_pos * (n_pos + 1) / 2.0) / (n_pos * n_neg)
     return auc.item()
+
+
+def within_group_auc(scores: torch.Tensor, labels: torch.Tensor, groups: torch.Tensor):
+    """Mean ROC-AUC computed separately inside each group (e.g. GSM8K question).
+
+    The pooled AUC also rewards ranking easy questions' candidates above hard
+    questions' candidates; reranking only ever compares candidates of one
+    question. Groups without both a correct and an incorrect candidate are
+    skipped. Returns (mean AUC, number of groups used).
+    """
+    values = []
+    for group in torch.unique(groups):
+        member = groups == group
+        auc = roc_auc(scores[member], labels[member])
+        if auc == auc:
+            values.append(auc)
+    if not values:
+        return float("nan"), 0
+    return sum(values) / len(values), len(values)
+
+
+def load_question_ids(eval_file: str) -> torch.Tensor:
+    with open(eval_file, encoding="utf-8") as f:
+        return torch.tensor([int(json.loads(line)["question_id"]) for line in f if line.strip()])
 
 
 def average_precision(scores: torch.Tensor, labels: torch.Tensor) -> float:

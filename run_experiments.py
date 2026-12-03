@@ -8,7 +8,13 @@ import sys
 
 TRAIN_CACHE = "cache/train_fixed"
 VAL_CACHE = "cache/val_fixed"
-BON_CACHE = "cache/single_eval"          
+BON_CACHE = "cache/single_eval"
+# Candidates re-graded by `prepare_data.py relabel` (the committed file keeps the
+# original labels, whose answer parser truncated "1,200" and "26.00"). The cache
+# encodes only the steps, which relabeling does not change, so it stays valid;
+# labels are read from single_eval.jsonl rather than from the cache.
+BON_SOURCE = "data/gsm8k_qwen0.5b_bon16_relabeled.jsonl"
+SINGLE_EVAL = "data/single_eval.jsonl"
 FINAL_CKPT = "checkpoints/final"
 FINAL_OUT = "results_final"
 ABL_CKPT = "checkpoints/ablations"
@@ -25,6 +31,12 @@ LONG_HEADS = ["mlp", "attention_pe"]
 LONG_EPOCHS = "60"
 
 SPLIT = ["--calibration_fraction", "0.5", "--split_seed", "42"]
+# Resamples for every bootstrap CI and paired test. The reported results used
+# 2000, which floors bootstrap p-values at 2/2001 ~ 0.001: enough within the
+# 36-selector Best-of-N family, too coarse for larger Holm families. The
+# scripts now default to 20000; this driver keeps 2000 unless --bootstrap_samples
+# says otherwise, so a plain re-run reproduces the reported numbers.
+BOOTSTRAP = "2000"
 COMMON = ["--cache_dir", TRAIN_CACHE, "--val_cache_dir", VAL_CACHE,
           "--early_stopping_patience", "5", *SPLIT]
 PY = sys.executable
@@ -90,10 +102,10 @@ def training_steps(groups):
 def bon(checkpoint_dir, heads, results_dir):
     return [PY, "-m", "eval.eval_bon", "--cache_dir", BON_CACHE,
             "--eval_file", "data/single_eval.jsonl",
-            "--source_file", "data/gsm8k_qwen0.5b_bon16.jsonl",
+            "--source_file", BON_SOURCE,
             "--checkpoint_dir", checkpoint_dir, "--heads", *heads,
             "--aggs", "min", "mean", "last", "--ks", "1", "2", "4", "8", "16",
-            "--subsets_per_question", "20", "--bootstrap_samples", "2000",
+            "--subsets_per_question", "20", "--bootstrap_samples", BOOTSTRAP,
             "--results_dir", results_dir, "--seed", "42"]
 
 
@@ -112,9 +124,10 @@ def main_eval_steps(out=None, ckpt=None, pattern="{head}_head.pt"):
     for head in ALL_HEADS:
         steps.append([PY, "-m", "eval.eval_single_from_cache", "--cache_dir", BON_CACHE,
                       "--head", head, "--checkpoint", checkpoint(head), "--agg", "min", *SPLIT,
-                      "--results_dir", out])
+                      "--eval_file", SINGLE_EVAL, "--results_dir", out])
     steps.append([PY, "-m", "eval.eval_coin_flip_baseline", "--val_cache_dir", VAL_CACHE,
-                  "--single_cache_dir", BON_CACHE, "--results_dir", out,
+                  "--single_cache_dir", BON_CACHE, "--single_eval_file", SINGLE_EVAL,
+                  "--results_dir", out,
                   "--trials", "100", "--seed", "42", *SPLIT])
     steps.append([PY, "-m", "analysis.analyze_head_behavior", "--cache_dir", VAL_CACHE,
                   "--checkpoint_dir", ckpt, *pat, "--results_dir", out, "--heads", *ALL_HEADS,
@@ -126,19 +139,19 @@ def main_eval_steps(out=None, ckpt=None, pattern="{head}_head.pt"):
                   *SPLIT, "--seed", "42"])
     steps.append([PY, "-m", "analysis.bootstrap_step_metrics", "--cache_dir", VAL_CACHE,
                   "--checkpoint_dir", ckpt, *pat, "--results_dir", out, "--heads", *ALL_HEADS,
-                  "--bootstrap_samples", "2000", *SPLIT, "--seed", "42"])
+                  "--bootstrap_samples", BOOTSTRAP, *SPLIT, "--seed", "42"])
     steps.append([PY, "-m", "analysis.bootstrap_causal_metrics", "--results_dir", out,
-                  "--heads", *ALL_HEADS, "--bootstrap_samples", "2000", "--seed", "42"])
+                  "--heads", *ALL_HEADS, "--bootstrap_samples", BOOTSTRAP, "--seed", "42"])
     steps.append([PY, "-m", "analysis.holm_correction",
                   os.path.join(out, "step_metrics_ci_pairwise.csv"),
                   os.path.join(out, "causal_metrics_ci_pairwise.csv"),
-                  "--bootstrap_samples", "2000"])
+                  "--bootstrap_samples", BOOTSTRAP])
     steps.append(bon(ckpt, ALL_HEADS, out) + pat)
     steps.append([PY, "-m", "eval.eval_single_from_step_cache", "--cache_dir", VAL_CACHE,
                   "--source_file", "data/val.jsonl",
                   "--checkpoint_dir", ckpt, *pat, "--heads", *ALL_HEADS,
                   "--aggs", "min", "mean", "last", "--results_dir", out,
-                  "--bootstrap_samples", "2000", *SPLIT, "--seed", "42"])
+                  "--bootstrap_samples", BOOTSTRAP, *SPLIT, "--seed", "42"])
     steps.append([PY, "-m", "eval.summarize_results", "--results_dir", out,
                   "--out_csv", os.path.join(out, "summary.csv"),
                   "--out_md", os.path.join(out, "summary.md")])
@@ -147,7 +160,7 @@ def main_eval_steps(out=None, ckpt=None, pattern="{head}_head.pt"):
 
 def holm(pairwise_csv, family):
     return [PY, "-m", "analysis.holm_correction", pairwise_csv,
-            "--bootstrap_samples", "2000", "--family", family]
+            "--bootstrap_samples", BOOTSTRAP, "--family", family]
 
 
 def arm(name, head, checkpoint):
@@ -156,7 +169,7 @@ def arm(name, head, checkpoint):
 
 def compare(out_name, arms):
     return [PY, "-m", "analysis.compare_lora_frozen", *arms, "--results_dir", ABL_OUT,
-            "--out_name", out_name, "--bootstrap_samples", "2000", *SPLIT]
+            "--out_name", out_name, "--bootstrap_samples", BOOTSTRAP, *SPLIT]
 
 
 def ablation_eval_steps():
@@ -235,12 +248,53 @@ def lora_eval_steps():
             + arm("frozen_attention", "attention", final("attention")))
     bon_lora = bon(LORA_CKPT, ["linear"], os.path.join(ABL_OUT, "bon_lora"))
     bon_lora[bon_lora.index("--cache_dir") + 1] = BON_LORA_CACHE
+    # The cross-arm claim (frozen vs LoRA against majority voting) is tested
+    # over the union of both runs' selectors.
+    bon_family = [PY, "-m", "analysis.holm_bon_family",
+                  "--run", "frozen:" + os.path.join(FINAL_OUT, "bon_results.csv"),
+                  "--run", "lora:" + os.path.join(ABL_OUT, "bon_lora", "bon_results.csv"),
+                  "--out", os.path.join(ABL_OUT, "bon_holm_frozen_plus_lora.csv")]
     return [compare("lora_vs_frozen", arms),
             holm(os.path.join(ABL_OUT, "lora_vs_frozen_pairwise.csv"), "all"),
-            bon_lora]
+            bon_lora, bon_family]
 
 
 ROBUST_OUT = "results_final_lr3e-5"
+
+# Causal variants (opt-in, not part of the reported results): the contextual
+# heads trained with access to steps <= t only, against the bidirectional heads
+# scored on prefixes. Same protocol as the main heads (lr 1e-4, 30 epochs,
+# patience 5).
+CAUSAL_CKPT = "checkpoints/causal"
+CAUSAL_OUT = "results_causal"
+CAUSAL_PAIRS = [("cnn", "cnn_causal"), ("gru", "gru_causal"),
+                ("attention", "attention_causal"), ("attention_pe", "attention_pe_causal")]
+
+
+def causal_training_steps():
+    return [train_step(head, "{0}/{1}_head.pt".format(CAUSAL_CKPT, head),
+                       os.path.join(CAUSAL_OUT, "train"))
+            for _, head in CAUSAL_PAIRS]
+
+
+def causal_eval_steps():
+    arms, prefix_arms = [], []
+    for base, causal in CAUSAL_PAIRS:
+        # Names share the base before the last "_", so --family prefix keeps
+        # exactly the four like-for-like comparisons.
+        arms += arm(base + "_prefix", base, final(base))
+        prefix_arms.append(base + "_prefix")
+        arms += arm(base + "_causal", causal, "{0}/{1}_head.pt".format(CAUSAL_CKPT, causal))
+    for head in ("linear", "mlp"):
+        arms += arm(head + "_pointwise", head, final(head))
+    compare_cmd = [PY, "-m", "analysis.compare_lora_frozen", *arms,
+                   "--prefix_arms", *prefix_arms, "--results_dir", CAUSAL_OUT,
+                   "--out_name", "causal_vs_prefix", "--bootstrap_samples", BOOTSTRAP, *SPLIT]
+    steps = [compare_cmd,
+             holm(os.path.join(CAUSAL_OUT, "causal_vs_prefix_pairwise.csv"), "prefix")]
+    causal_heads = [causal for _, causal in CAUSAL_PAIRS]
+    steps.append(bon(CAUSAL_CKPT, causal_heads, os.path.join(CAUSAL_OUT, "bon")))
+    return steps
 
 
 def copy_training_logs(lr, out):
@@ -253,19 +307,26 @@ def copy_training_logs(lr, out):
 
 GROUPS = ["main", "main_eval", "bce", "zeta", "seeds", "lr", "ablation_eval",
           "long", "long_eval", "main_eval_lr3e-5", "lora", "lora_eval"]
+# Not run by default: experiments added after the reported results.
+OPTIONAL_GROUPS = ["causal", "causal_eval"]
 
 
 def main():
-    global OTHER_LRS, ENCODER_PY
+    global OTHER_LRS, ENCODER_PY, BOOTSTRAP
     parser = argparse.ArgumentParser()
-    parser.add_argument("--only", nargs="+", choices=GROUPS, default=GROUPS)
+    parser.add_argument("--only", nargs="+", choices=GROUPS + OPTIONAL_GROUPS, default=GROUPS,
+                        help="Default: every reported group. Optional groups ({0}) "
+                             "run only when named.".format(", ".join(OPTIONAL_GROUPS)))
     parser.add_argument("--lrs", nargs="+", default=OTHER_LRS,
                         help="Subset of the lr group, e.g. to split it across parallel workers.")
     parser.add_argument("--encoder_python", default=sys.executable,
                         help="Interpreter with transformers and peft, for the lora group.")
+    parser.add_argument("--bootstrap_samples", default=BOOTSTRAP,
+                        help="Resamples for all bootstrap steps (reported results: 2000).")
     parser.add_argument("--dry_run", action="store_true")
     args = parser.parse_args()
     OTHER_LRS = args.lrs
+    BOOTSTRAP = str(args.bootstrap_samples)
     ENCODER_PY = args.encoder_python
 
     steps = training_steps([g for g in ("main",) if g in args.only])
@@ -286,6 +347,10 @@ def main():
         steps += lora_steps()
     if "lora_eval" in args.only:
         steps += [(cmd, []) for cmd in lora_eval_steps()]
+    if "causal" in args.only:
+        steps += causal_training_steps()
+    if "causal_eval" in args.only:
+        steps += [(cmd, []) for cmd in causal_eval_steps()]
 
     for index, (cmd, done) in enumerate(steps, 1):
         label = "[{0}/{1}]".format(index, len(steps))

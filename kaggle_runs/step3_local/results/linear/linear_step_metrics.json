@@ -1,0 +1,16 @@
+{
+  "head": "linear",
+  "checkpoint": "checkpoints/final/linear_head.pt",
+  "step_reward_accuracy": 0.6952106952667236,
+  "step_reward_calibration_accuracy": 0.7015820741653442,
+  "step_reward_threshold": -3.8548808097839355,
+  "step_balanced_accuracy": 0.6944435834884644,
+  "step_roc_auc": 0.7689893245697021,
+  "step_average_precision": 0.7619278430938721,
+  "qvalue_ranking_accuracy": 0.9212165097755249,
+  "calibration_fraction": 0.5,
+  "split_seed": 42,
+  "n_calibration_trajectories": 2334,
+  "n_test_trajectories": 2333,
+  "n_trainable_params": 897
+}

@@ -1,0 +1,17 @@
+{
+  "head": "attention_pe",
+  "checkpoint": "F:/PRM-kaggle-upload/prm-rerun-inputs\\checkpoints/final\\attention_pe_head.pt",
+  "agg": "min",
+  "single_eval_accuracy": 0.6853677034378052,
+  "single_eval_calibration_accuracy": 0.6748483777046204,
+  "single_eval_threshold": 1.819382667541504,
+  "single_eval_balanced_accuracy": 0.5168870687484741,
+  "single_eval_roc_auc": 0.630268931388855,
+  "single_eval_average_precision": 0.418442964553833,
+  "single_eval_separation": 0.6302688717842102,
+  "single_eval_within_question_roc_auc": 0.5767001621515792,
+  "single_eval_within_question_n_questions": 822,
+  "calibration_fraction": 0.5,
+  "split_seed": 42,
+  "n_solutions": 10552
+}

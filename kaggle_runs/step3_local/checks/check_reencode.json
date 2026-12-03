@@ -1,0 +1,19 @@
+{
+  "n_rows": 1024,
+  "rows_with_equal_step_count": 1024,
+  "n_steps": 5863,
+  "cos_min": 0.9999396204948425,
+  "cos_mean": 0.9999958276748657,
+  "cos_q0.0001": 0.999941349029541,
+  "cos_q0.001": 0.9999687075614929,
+  "cos_q0.01": 0.9999846816062927,
+  "cos_median": 0.9999964833259583,
+  "steps_below_threshold": 2,
+  "rows_with_a_step_below_threshold": 2,
+  "threshold": 0.99996,
+  "seed": 42,
+  "torch": "2.5.1",
+  "minutes": 0.37627209424972535,
+  "transformers": "5.13.1",
+  "pass": false
+}

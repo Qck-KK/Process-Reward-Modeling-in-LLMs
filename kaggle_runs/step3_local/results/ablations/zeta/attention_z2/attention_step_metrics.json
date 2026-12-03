@@ -1,0 +1,16 @@
+{
+  "head": "attention",
+  "checkpoint": "checkpoints/ablations/zeta/attention_z2_head.pt",
+  "step_reward_accuracy": 0.7146105170249939,
+  "step_reward_calibration_accuracy": 0.7258753776550293,
+  "step_reward_threshold": -2.076077461242676,
+  "step_balanced_accuracy": 0.7130329608917236,
+  "step_roc_auc": 0.7893627882003784,
+  "step_average_precision": 0.7744083404541016,
+  "qvalue_ranking_accuracy": 0.9207820419985517,
+  "calibration_fraction": 0.5,
+  "split_seed": 42,
+  "n_calibration_trajectories": 2334,
+  "n_test_trajectories": 2333,
+  "n_trainable_params": 6433281
+}

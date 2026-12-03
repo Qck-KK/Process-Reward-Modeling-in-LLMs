@@ -1,0 +1,17 @@
+{
+  "head": "cnn",
+  "checkpoint": "checkpoints/final/cnn_head.pt",
+  "agg": "mean",
+  "single_eval_accuracy": 0.6920015215873718,
+  "single_eval_calibration_accuracy": 0.6892532110214233,
+  "single_eval_threshold": -0.17730450630187988,
+  "single_eval_balanced_accuracy": 0.5489537715911865,
+  "single_eval_roc_auc": 0.6431695818901062,
+  "single_eval_average_precision": 0.4399951100349426,
+  "single_eval_separation": 0.6431695222854614,
+  "single_eval_within_question_roc_auc": 0.5745688664733711,
+  "single_eval_within_question_n_questions": 822,
+  "calibration_fraction": 0.5,
+  "split_seed": 42,
+  "n_solutions": 10552
+}

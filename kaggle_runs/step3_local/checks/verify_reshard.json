@@ -1,0 +1,15 @@
+{
+  "train": {
+    "shards": 27492,
+    "expected_shards": 27492,
+    "rows_checked": 2002,
+    "rows_not_identical": 0
+  },
+  "val": {
+    "shards": 292,
+    "expected_shards": 292,
+    "rows_checked": 2000,
+    "rows_not_identical": 0
+  },
+  "pass": true
+}

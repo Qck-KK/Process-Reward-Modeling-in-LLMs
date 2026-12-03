@@ -1,0 +1,16 @@
+{
+  "head": "cnn",
+  "checkpoint": "checkpoints/ablations/lr/cnn_lr3e-5_head.pt",
+  "step_reward_accuracy": 0.7299181818962097,
+  "step_reward_calibration_accuracy": 0.7386968731880188,
+  "step_reward_threshold": -3.2148327827453613,
+  "step_balanced_accuracy": 0.7291185855865479,
+  "step_roc_auc": 0.8065045475959778,
+  "step_average_precision": 0.8019518852233887,
+  "qvalue_ranking_accuracy": 0.9206372194062273,
+  "calibration_fraction": 0.5,
+  "split_seed": 42,
+  "n_calibration_trajectories": 2334,
+  "n_test_trajectories": 2333,
+  "n_trainable_params": 393601
+}

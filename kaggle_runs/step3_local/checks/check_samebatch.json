@@ -1,0 +1,12 @@
+{
+  "shards": 64,
+  "shards_with_equal_masks": 64,
+  "n_steps": 5943,
+  "cos_min": 0.9999624490737915,
+  "cos_mean": 0.9999958872795105,
+  "cos_q0.001": 0.9999728798866272,
+  "cos_median": 0.9999964833259583,
+  "steps_below_threshold": 0,
+  "threshold": 0.99996,
+  "torch": "2.5.1"
+}

@@ -1,3 +1,5 @@
+import os
+import tempfile
 import unittest
 
 import torch
@@ -10,22 +12,49 @@ from analysis.analyze_offline_pruning import (
     classify_trajectory,
     stopping_index,
 )
-from analysis.holm_correction import bootstrap_p_value, correct_pairwise_rows, holm_adjust
+from analysis.holm_bon_family import pool_runs
+from analysis.holm_correction import (
+    bootstrap_p_value,
+    correct_pairwise_rows,
+    holm_adjust,
+    resolve_bootstrap_samples,
+)
 from eval.eval_utils import (
     average_precision,
     best_threshold_accuracy,
     deterministic_example_split,
     roc_auc,
+    within_group_auc,
 )
+from cached_steps import CachedSteps
 from dataset import parse_math_shepherd
-from prepare_data import gsm8k_gold, last_number, solution_steps
-from eval.eval_bon import majority_choice, weighted_vote_choice
+from prepare_data import (
+    grouped_split,
+    gsm8k_gold,
+    is_correct,
+    last_number,
+    normalize_number,
+    question_of,
+    question_overlap,
+    relabel_questions,
+    solution_steps,
+)
+from eval.eval_bon import (
+    build_groups,
+    draw_subsets,
+    majority_choice,
+    reference_curves,
+    weighted_vote_choice,
+)
 from pqm_loss import bce_step_loss, pqm_loss
 from reward_heads import (
+    CAUSAL_HEADS,
+    REPORTED_HEADS,
     AttentionPoolingHead,
     AttentionPoolingPositionHead,
     CNNHead,
     LinearHead,
+    build_reward_head,
 )
 
 
@@ -44,6 +73,17 @@ class MetricTests(unittest.TestCase):
         self.assertAlmostEqual(roc_auc(scores, labels), 0.5)
         self.assertAlmostEqual(average_precision(scores, labels), 0.6, places=6)
 
+    def test_within_group_auc_ignores_between_group_ranking(self):
+        # Each question ranks its own candidates perfectly, but question 1's
+        # candidates all score above question 0's: pooled AUC < 1, within = 1.
+        scores = torch.tensor([0.1, 0.2, 0.9, 1.0, 5.0, 5.0])
+        labels = torch.tensor([0, 1, 0, 1, 1, 1])
+        groups = torch.tensor([0, 0, 1, 1, 2, 2])
+        self.assertLess(roc_auc(scores, labels), 1.0)
+        auc, n_groups = within_group_auc(scores, labels, groups)
+        self.assertEqual((auc, n_groups), (1.0, 2))   # group 2 has no negative
+        self.assertEqual(within_group_auc(scores, torch.ones(6, dtype=torch.long), groups)[1], 0)
+
     def test_threshold_search_can_predict_all_positive(self):
         scores = torch.ones(4)
         labels = torch.ones(4, dtype=torch.long)
@@ -61,6 +101,167 @@ class PrepareDataTests(unittest.TestCase):
         self.assertEqual(gsm8k_gold("so 3+4=7\n#### 7"), "7")
         self.assertEqual(last_number("It costs $1,250, i.e. 1250 in total."), "1250")
         self.assertIsNone(last_number("no digits here"))
+
+    def test_gold_answer_keeps_thousands(self):
+        """'#### 1,200' used to be read as 1 (the regex stopped at the comma)."""
+        self.assertEqual(gsm8k_gold("4 * 300 = <<4*300=1200>>1200\n#### 1,200"), "1200")
+        self.assertEqual(gsm8k_gold("#### 1,450,000"), "1450000")
+        self.assertEqual(gsm8k_gold("#### -3"), "-3")
+        self.assertEqual(gsm8k_gold("a #### 5 and #### 6"), "6")
+        self.assertIsNone(gsm8k_gold("no marker 12"))
+
+    def test_prediction_reads_whole_decimals(self):
+        """'26.00' used to be read as 00, '$0.90' as 90."""
+        self.assertEqual(last_number("Total: $26.00"), "26")
+        self.assertEqual(last_number("She has $0.90 left."), "0.9")
+        self.assertEqual(last_number("so 2.50 dollars"), "2.5")
+        self.assertEqual(last_number("The answer is 18."), "18")
+        self.assertEqual(last_number("$1,250.50 in total"), "1250.5")
+
+    def test_prediction_numbers_and_separators(self):
+        self.assertEqual(last_number("a population of 1,30,000 people"), "130000")
+        self.assertEqual(last_number("pick 3,4,5"), "5")
+        self.assertEqual(last_number("x = -3"), "-3")
+        self.assertEqual(last_number("pages 5-3"), "3")
+        self.assertEqual(last_number("1,200 and then 7"), "7")
+
+    def test_normalisation_and_grading(self):
+        self.assertEqual(normalize_number("1,200"), "1200")
+        self.assertEqual(normalize_number("-0.0"), "0")
+        self.assertIsNone(normalize_number("abc"))
+        self.assertEqual(is_correct("18.0", "18"), 1)
+        self.assertEqual(is_correct("0.9", "90"), 0)
+        self.assertEqual(is_correct(None, "1"), 0)
+
+    def test_relabel_keeps_old_values_and_counts_changes(self):
+        questions = [{"question": "Q1", "gold_answer": "1", "candidates": [
+            {"text": "so 1,200", "pred_num": "200", "final_correct": 0},
+            {"text": "so 1", "pred_num": "1", "final_correct": 1}]},
+            {"question": "Q2", "gold_answer": "26", "candidates": [
+            {"text": "costs $26.00", "pred_num": "00", "final_correct": 0}]}]
+        golds = [{"question": "Q1", "gold_answer": "1200"},
+                 {"question": "Q2", "gold_answer": "26"}]
+        records, stats = relabel_questions(questions, golds)
+        self.assertEqual([c["final_correct"] for c in records[0]["candidates"]], [1, 0])
+        self.assertEqual(records[1]["candidates"][0]["final_correct"], 1)
+        self.assertEqual(records[0]["gold_answer_v0"], "1")
+        self.assertEqual(records[0]["candidates"][0]["pred_num_v0"], "200")
+        self.assertEqual(stats["label_changed"], 3)
+        self.assertEqual(stats["questions_with_label_change"], 2)
+        # Relabeling its own output is a no-op on the labels and keeps the originals.
+        again, _ = relabel_questions(records, golds)
+        self.assertEqual(again[0]["candidates"][0]["final_correct_v0"], 0)
+        self.assertEqual(again, records)
+        with self.assertRaises(RuntimeError):
+            relabel_questions(questions, [{"question": "other", "gold_answer": "1"}] * 2)
+
+
+class SplitTests(unittest.TestCase):
+    @staticmethod
+    def synthetic_rows(n_questions=300, per_question=5):
+        rows = []
+        for q in range(n_questions):
+            for t in range(per_question):
+                # Same question with different spacing/case must still group.
+                question = "What is {0} plus {0}?".format(q)
+                if t % 2:
+                    question = "  " + question.upper().replace(" ", "\n ")
+                rows.append({"input": question + " Step 1: try {0} ки".format(t),
+                             "label": question + " Step 1: try {0} +".format(t)})
+        return rows
+
+    def test_grouped_split_has_no_question_overlap(self):
+        rows = self.synthetic_rows()
+        train, val = grouped_split(rows, 0.2, seed=42)
+        self.assertEqual(sorted(train + val), list(range(len(rows))))
+        self.assertTrue(val and train)
+        stats = question_overlap([rows[i] for i in train], [rows[i] for i in val])
+        self.assertEqual(stats["shared_questions"], 0)
+        self.assertEqual(stats["val_rows_with_train_question"], 0)
+        # Whole questions: every validation question keeps all five trajectories.
+        self.assertEqual(len(val) % 5, 0)
+        self.assertAlmostEqual(len(val) / len(rows), 0.2, delta=0.06)
+
+    def test_grouped_split_is_deterministic_and_order_independent(self):
+        rows = self.synthetic_rows(100, 3)
+        _, val_a = grouped_split(rows, 0.3, seed=7)
+        _, val_b = grouped_split(rows[::-1], 0.3, seed=7)
+        questions_a = {question_of(rows[i]) for i in val_a}
+        questions_b = {question_of(rows[::-1][i]) for i in val_b}
+        self.assertEqual(questions_a, questions_b)
+        _, val_c = grouped_split(rows, 0.3, seed=8)
+        self.assertNotEqual(set(val_a), set(val_c))
+
+    def test_row_split_leaks_questions(self):
+        """What the old per-row split does with repeated questions."""
+        rows = self.synthetic_rows(50, 4)
+        generator = torch.Generator().manual_seed(0)
+        order = torch.randperm(len(rows), generator=generator).tolist()
+        val, train = order[:20], order[20:]
+        stats = question_overlap([rows[i] for i in train], [rows[i] for i in val])
+        self.assertGreater(stats["shared_questions"], 0)
+
+
+class CachedStepsTests(unittest.TestCase):
+    @staticmethod
+    def write_shards(directory, n_shards=5, rows=4, hidden=6, seed=0):
+        generator = torch.Generator().manual_seed(seed)
+        paths = []
+        for index in range(n_shards):
+            lengths = torch.randint(0, 6, (rows,), generator=generator)
+            width = max(int(lengths.max()), 1) + index % 2   # some shards wider than needed
+            mask = torch.arange(width).unsqueeze(0) < lengths.unsqueeze(1)
+            step_hidden = torch.randn(rows, width, hidden, generator=generator).half()
+            step_hidden[~mask] = 0
+            labels = torch.randint(0, 2, (rows, width), generator=generator)
+            labels[~mask] = -100
+            labels[0, 0] = -100 if mask[0, 0] else labels[0, 0]  # unlabeled valid step
+            path = os.path.join(directory, "shard_{0:06d}.pt".format(index))
+            torch.save({"step_hidden": step_hidden, "step_mask": mask, "labels": labels}, path)
+            paths.append(path)
+        return paths
+
+    def test_shard_batches_rebuild_the_shards_exactly(self):
+        with tempfile.TemporaryDirectory() as directory:
+            paths = self.write_shards(directory)
+            store = CachedSteps.from_shards(paths)
+            for index, path in enumerate(paths):
+                shard = torch.load(path)
+                step_hidden, step_mask, labels = store.shard_batch(index)
+                self.assertTrue(torch.equal(step_hidden, shard["step_hidden"]))
+                self.assertTrue(torch.equal(step_mask, shard["step_mask"]))
+                self.assertTrue(torch.equal(labels, shard["labels"]))
+
+    def test_random_batches_cover_every_trajectory_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = CachedSteps.from_shards(self.write_shards(directory))
+            generator = torch.Generator().manual_seed(0)
+            batches = list(store.random_batches(7, generator))
+            self.assertEqual(len(batches), store.n_batches(7))
+            self.assertEqual(sum(b[0].shape[0] for b in batches), store.n_trajectories)
+            n_steps = sum(int(b[1].sum()) for b in batches)
+            self.assertEqual(n_steps, store.hidden.shape[0])
+            for step_hidden, step_mask, labels in batches:
+                self.assertTrue((step_hidden[~step_mask] == 0).all())
+                self.assertTrue((labels[~step_mask] == -100).all())
+
+    def test_saved_store_round_trips_with_mmap(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = CachedSteps.from_shards(self.write_shards(directory))
+            merged = os.path.join(directory, "merged", "store.pt")
+            store.save(merged)
+            loaded = CachedSteps.from_cache_dir(directory, merged, mmap=True)
+            for a, b in zip(store.shard_batches(), loaded.shard_batches()):
+                for x, y in zip(a, b):
+                    self.assertTrue(torch.equal(x, y))
+
+    def test_non_prefix_mask_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "shard_000000.pt")
+            torch.save({"step_hidden": torch.zeros(1, 3, 2), "labels": torch.tensor([[1, -100, 1]]),
+                        "step_mask": torch.tensor([[True, False, True]])}, path)
+            with self.assertRaises(ValueError):
+                CachedSteps.from_shards([path])
 
 
 class ParserTests(unittest.TestCase):
@@ -121,6 +322,57 @@ class MultipleComparisonTests(unittest.TestCase):
         self.assertEqual(bootstrap_p_value(0.5, 2000), 1.0)
 
 
+class BootstrapSampleTests(unittest.TestCase):
+    def test_holm_reads_resamples_recorded_next_to_the_csv(self):
+        with tempfile.TemporaryDirectory() as directory:
+            csv_path = os.path.join(directory, "lr_pairwise.csv")
+            open(csv_path, "w").close()
+            with self.assertRaises(SystemExit):
+                resolve_bootstrap_samples(csv_path, None)
+            self.assertEqual(resolve_bootstrap_samples(csv_path, 500), 500)
+            with open(os.path.join(directory, "lr.json"), "w") as f:
+                f.write('{"bootstrap_samples": 2000}')
+            self.assertEqual(resolve_bootstrap_samples(csv_path, None), 2000)
+            self.assertEqual(resolve_bootstrap_samples(csv_path, 2000), 2000)
+            with self.assertRaises(SystemExit):
+                resolve_bootstrap_samples(csv_path, 20000)
+
+    def test_p_value_floor_depends_on_resamples(self):
+        """Why 2000 resamples are too few for large Holm families."""
+        floor_2k = bootstrap_p_value(1.0, 2000, 0.0)
+        floor_20k = bootstrap_p_value(1.0, 20000, 0.0)
+        self.assertAlmostEqual(floor_2k, 2 / 2001)
+        self.assertGreater(holm_adjust([floor_2k] * 72)[0], 0.05)
+        self.assertLess(holm_adjust([floor_20k] * 72)[0], 0.05)
+
+
+class CombinedFamilyTests(unittest.TestCase):
+    @staticmethod
+    def row(head, method, p, diff=0.02, k=16, accuracy=0.5):
+        return {"head": head, "agg": "-" if method == "reference" else "mean", "method": method,
+                "k": str(k), "accuracy": str(accuracy), "diff_vs_majority": str(diff),
+                "diff_vs_majority_ci_low": "0", "diff_vs_majority_ci_high": "0",
+                "p_vs_majority": str(p), "p_holm_vs_majority": str(p)}
+
+    def test_union_family_is_larger_and_checks_pairing(self):
+        majority = self.row("majority_vote", "reference", "nan", 0.0)
+        frozen = [majority] + [self.row("h{0}".format(i), "argmax", 0.5, -0.01) for i in range(9)]
+        lora = [majority, self.row("linear", "weighted_vote", 0.0048)]
+        within = pool_runs([("lora", lora)])
+        self.assertTrue(within[0]["better_than_majority_combined"])
+        pooled = pool_runs([("frozen", frozen), ("lora", lora)])
+        self.assertEqual(len(pooled), 10)
+        linear = [r for r in pooled if r["run"] == "lora"][0]
+        self.assertAlmostEqual(linear["p_holm_combined"], 0.048)
+        self.assertTrue(linear["better_than_majority_combined"])
+        pooled = pool_runs([("frozen", frozen), ("lora", lora + [self.row("x", "argmax", 0.3)])])
+        self.assertFalse([r for r in pooled if r["head"] == "linear"][0]
+                         ["better_than_majority_combined"])
+        other = [self.row("majority_vote", "reference", "nan", 0.0, accuracy=0.4)]
+        with self.assertRaises(ValueError):
+            pool_runs([("frozen", frozen), ("other", other)])
+
+
 class BestOfNTests(unittest.TestCase):
     def test_uniform_weights_reduce_to_majority_vote(self):
         preds = ["3", "5", "5", "3", "7"]
@@ -139,6 +391,19 @@ class BestOfNTests(unittest.TestCase):
         weights = torch.tensor([0.9, 0.9, 0.1])
         self.assertEqual(weighted_vote_choice(preds, weights, [0, 1, 2]), 2)
         self.assertEqual(weighted_vote_choice(["", ""], weights, [0, 1]), 0)
+
+    def test_reference_selectors_on_full_candidate_sets(self):
+        # Question 0: answers 4, 4, 5 with 5 correct; question 1: no correct candidate.
+        groups = build_groups([0, 0, 0, 1, 1])
+        correct = torch.tensor([0, 0, 1, 0, 0])
+        preds = ["4", "4", "5", "1", "2"]
+        generator = torch.Generator().manual_seed(0)
+        subsets = draw_subsets(groups, [1, 3], 4, generator)
+        self.assertEqual(subsets[3], [[(0, 1, 2)], [(3, 4)]])
+        curves = reference_curves(subsets, correct, preds)
+        self.assertEqual(curves[("oracle", "-", "reference")][3].tolist(), [1.0, 0.0])
+        self.assertEqual(curves[("majority_vote", "-", "reference")][3].tolist(), [0.0, 0.0])
+        self.assertEqual(curves[("random", "-", "reference")][3].tolist(), [0.0, 0.0])
 
 
 class ArchitectureTests(unittest.TestCase):
@@ -169,6 +434,71 @@ class ArchitectureTests(unittest.TestCase):
         plain = AttentionPoolingHead(hidden_size=32, n_heads=4)
         self.assertEqual(sum(p.numel() for p in head.parameters()),
                          sum(p.numel() for p in plain.parameters()))
+
+
+class CausalHeadTests(unittest.TestCase):
+    HIDDEN = 16
+
+    def build(self, name, seed=0):
+        torch.manual_seed(seed)
+        return build_reward_head(name, self.HIDDEN).eval()
+
+    def test_causal_variants_are_registered(self):
+        self.assertEqual(CAUSAL_HEADS, ["attention_causal", "attention_pe_causal",
+                                        "cnn_causal", "gru_causal"])
+        self.assertNotIn("gru_causal", REPORTED_HEADS)
+        self.assertFalse(self.build("gru_causal").gru.bidirectional)
+        self.assertTrue(self.build("gru").gru.bidirectional)
+
+    @torch.no_grad()
+    def test_output_at_t_ignores_later_steps(self):
+        """Perturbing steps > t must leave the score of every step <= t unchanged."""
+        generator = torch.Generator().manual_seed(1)
+        x = torch.randn(3, 7, self.HIDDEN, generator=generator)
+        mask = torch.ones(3, 7, dtype=torch.bool)
+        mask[1, 5:] = False
+        mask[2, 3:] = False
+        for name in CAUSAL_HEADS:
+            head = self.build(name)
+            base = head(x, mask)
+            for t in range(6):
+                perturbed = x.clone()
+                perturbed[:, t + 1:] = torch.randn(3, 7 - t - 1, self.HIDDEN, generator=generator) * 5
+                out = head(perturbed, mask)
+                valid = mask[:, :t + 1]
+                self.assertTrue(torch.allclose(out[:, :t + 1][valid], base[:, :t + 1][valid],
+                                               atol=1e-5), (name, t))
+
+    @torch.no_grad()
+    def test_bidirectional_heads_do_see_later_steps(self):
+        """Control: the reported contextual heads fail the same check."""
+        generator = torch.Generator().manual_seed(2)
+        x = torch.randn(2, 6, self.HIDDEN, generator=generator)
+        mask = torch.ones(2, 6, dtype=torch.bool)
+        for name in ("cnn", "gru", "attention", "attention_pe"):
+            head = self.build(name)
+            perturbed = x.clone()
+            perturbed[:, 3:] += 5
+            self.assertFalse(torch.allclose(head(perturbed, mask)[:, :3], head(x, mask)[:, :3],
+                                            atol=1e-5), name)
+
+    @torch.no_grad()
+    def test_causal_heads_score_prefixes_like_full_trajectories(self):
+        generator = torch.Generator().manual_seed(3)
+        x = torch.randn(4, 6, self.HIDDEN, generator=generator)
+        mask = torch.ones(4, 6, dtype=torch.bool)
+        mask[0, 4:] = False
+        mask[3, 1:] = False
+        for name in CAUSAL_HEADS:
+            head = self.build(name)
+            causal = causal_prefix_scores(head, x, mask)
+            self.assertTrue(torch.allclose(causal[mask], head(x, mask)[mask], atol=1e-5), name)
+
+    def test_causal_variants_keep_parameter_counts(self):
+        count = lambda name: sum(p.numel() for p in self.build(name).parameters())
+        for name in ("cnn", "attention", "attention_pe"):
+            self.assertEqual(count(name), count(name + "_causal"))
+        self.assertLess(count("gru_causal"), count("gru"))
 
 
 class StabilityTests(unittest.TestCase):

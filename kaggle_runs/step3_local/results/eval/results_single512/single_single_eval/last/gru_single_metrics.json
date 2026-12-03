@@ -1,0 +1,17 @@
+{
+  "head": "gru",
+  "checkpoint": "checkpoints/final/gru_head.pt",
+  "agg": "last",
+  "single_eval_accuracy": 0.7088703513145447,
+  "single_eval_calibration_accuracy": 0.7131349444389343,
+  "single_eval_threshold": -0.7591838836669922,
+  "single_eval_balanced_accuracy": 0.6163660883903503,
+  "single_eval_roc_auc": 0.7123827338218689,
+  "single_eval_average_precision": 0.5065207481384277,
+  "single_eval_separation": 0.7123826742172241,
+  "single_eval_within_question_roc_auc": 0.5936352935531278,
+  "single_eval_within_question_n_questions": 822,
+  "calibration_fraction": 0.5,
+  "split_seed": 42,
+  "n_solutions": 10552
+}

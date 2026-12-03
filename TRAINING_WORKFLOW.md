@@ -27,7 +27,7 @@ The three items originally excluded for compute reasons have now all been comple
 
 The parser now splits by the `ки` marker and reads the `+` / `-` label from the aligned location in `label`. Records that do not match this format are rejected and counted (114 records, 0.03%).
 
-`cache/train_clean`, `cache/val_clean`, `cache/val_lora`, and every checkpoint/result directory derived from them (`results_conv/`, `results_long30/`, `results_lrsweep/`, `results_seeds/`, `results_patience4/`, `results_loraeval/`, etc.) were built on incorrect labels and are retained only as historical records.
+`cache/train_clean`, `cache/val_clean`, `cache/val_lora`, and every checkpoint/result directory derived from them (`results_conv/`, `results_long30/`, `results_lrsweep/`, `results_seeds/`, `results_patience4/`, `results_loraeval/`, etc.) were built on incorrect labels and are retained only as historical records. Those result directories now live under `archive/` (e.g. `archive/results_lrsweep/`); the historical commands below keep the paths they were run with.
 
 ### Path Conventions
 
@@ -144,7 +144,7 @@ Math-Shepherd sample (`data/dummy_train.jsonl`, used by `smoke_test.py`) and the
 Best-of-N candidates (`data/gsm8k_qwen0.5b_bon16.jsonl`).
 
 ```bash
-python prepare_data.py split     # data/train.jsonl (440,208) + data/val.jsonl (4,447)
+python prepare_data.py split     # grouped by question; with --split_by row: data/train.jsonl (440,208) + data/val.jsonl (4,447)
 python prepare_data.py convert   # data/single_eval.jsonl (21,104 candidates)
 python prepare_data.py generate  # optional: re-sample the Best-of-N candidates
 ```
@@ -152,7 +152,15 @@ python prepare_data.py generate  # optional: re-sample the Best-of-N candidates
 ### 2.1 Training and Validation Sets
 
 `split` downloads `peiyi9979/Math-Shepherd` (444,655 trajectories) and holds out
-1% for validation with a fixed seed. Each line is a raw Math-Shepherd record:
+about 1% for validation with a fixed seed. By default whole questions are held
+out: a question goes to validation when a seeded SHA-256 hash of its
+normalised text (lower-cased, whitespace collapsed) falls below
+`--val_fraction`, so no question has trajectories on both sides and the split
+does not depend on row order. `--split_by row` restores the per-row split that
+the reported results used, in which trajectories of the same question appear in
+both train and validation; `prepare_data.py overlap` reports how many
+validation rows share a question with training. Each line is a raw
+Math-Shepherd record:
 
 ```json
 {"input": "question Step 1: ... ки
@@ -174,6 +182,23 @@ top-p 0.95, at most 512 new tokens); a solution is correct when its last number
 equals the gold answer. The committed file was generated without a fixed seed,
 so `generate` (seeded) produces a different sample; use the committed file to
 reproduce the reported Best-of-N numbers.
+
+The labels stored in that file come from an answer parser that truncated gold
+answers at thousands commas and read `26.00` as `00` (327 of 21,104 labels
+wrong, in 84 questions). Re-grade before converting:
+
+```bash
+python prepare_data.py relabel   # -> data/gsm8k_qwen0.5b_bon16_relabeled.jsonl (old values kept as *_v0)
+python prepare_data.py convert   # reads the relabeled file by default
+python -m eval.eval_bon --references_only --eval_file data/single_eval.jsonl \
+  --source_file data/gsm8k_qwen0.5b_bon16_relabeled.jsonl \
+  --results_dir results_final --out_name bon_references_relabeled
+```
+
+Existing `cache/single_eval` caches can be reused: they encode only the steps,
+and `eval_single_from_cache --eval_file` / `eval_coin_flip_baseline
+--single_eval_file` take the labels from `single_eval.jsonl`. `eval_bon`
+refuses a `--source_file` graded differently from `--eval_file`.
 
 `convert` splits each candidate into steps at blank lines and writes
 

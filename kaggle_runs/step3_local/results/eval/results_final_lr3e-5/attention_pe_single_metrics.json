@@ -1,0 +1,17 @@
+{
+  "head": "attention_pe",
+  "checkpoint": "checkpoints/ablations\\lr\\attention_pe_lr3e-5_head.pt",
+  "agg": "min",
+  "single_eval_accuracy": 0.7061220407485962,
+  "single_eval_calibration_accuracy": 0.7072592973709106,
+  "single_eval_threshold": -0.5843644142150879,
+  "single_eval_balanced_accuracy": 0.592350959777832,
+  "single_eval_roc_auc": 0.6881810426712036,
+  "single_eval_average_precision": 0.49041077494621277,
+  "single_eval_separation": 0.6881809830665588,
+  "single_eval_within_question_roc_auc": 0.5835856087959016,
+  "single_eval_within_question_n_questions": 822,
+  "calibration_fraction": 0.5,
+  "split_seed": 42,
+  "n_solutions": 10552
+}

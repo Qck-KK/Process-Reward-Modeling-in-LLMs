@@ -17,7 +17,11 @@ def main():
     parser.add_argument("--out", default=os.path.join("runs", "smoke"))
     parser.add_argument("--bon_questions", type=int, default=4)
     parser.add_argument("--no_lora", action="store_true")
+    parser.add_argument("--model_name", default="Qwen/Qwen2.5-0.5B",
+                        help="Encoder for every encoding stage; a local directory with a "
+                             "small model and tokenizer lets the smoke test run offline.")
     args = parser.parse_args()
+    model = ["--model_name", args.model_name]
 
     out = args.out
     if os.path.exists(out):
@@ -45,18 +49,21 @@ def main():
     single = os.path.join(data, "single_eval.jsonl")
     ckpt_of = lambda head: os.path.join(ckpt, head + "_head.pt")
 
+    bon_relabeled = os.path.join(data, "bon_relabeled.jsonl")
     stages = [
+        ("prepare: re-grade candidates",
+         [PY, "prepare_data.py", "relabel", "--source", bon_source, "--out", bon_relabeled]),
         ("prepare: convert candidates",
-         [PY, "prepare_data.py", "convert", "--source", bon_source, "--out", single]),
+         [PY, "prepare_data.py", "convert", "--source", bon_relabeled, "--out", single]),
         ("encode: training set",
          [PY, "precompute_embeddings.py", "--train_file", os.path.join(data, "train.jsonl"),
-          "--cache_dir", train_cache, "--batch_size", "8"]),
+          "--cache_dir", train_cache, "--batch_size", "8", *model]),
         ("encode: validation set",
          [PY, "precompute_embeddings.py", "--train_file", os.path.join(data, "val.jsonl"),
-          "--cache_dir", val_cache, "--batch_size", "8"]),
+          "--cache_dir", val_cache, "--batch_size", "8", *model]),
         ("encode: Best-of-N candidates",
          [PY, "precompute_eval_embeddings.py", "--eval_file", single,
-          "--cache_dir", bon_cache, "--batch_size", "8"]),
+          "--cache_dir", bon_cache, "--batch_size", "8", *model]),
         ("audit: labels and baselines",
          [PY, "-m", "analysis.analyze_data_bias", "--cache_dir", val_cache,
           "--results_dir", res, *split]),
@@ -79,10 +86,12 @@ def main():
     stages += [
         ("evaluate: single solutions (GSM8K)",
          [PY, "-m", "eval.eval_single_from_cache", "--cache_dir", bon_cache, "--head", "mlp",
-          "--checkpoint", ckpt_of("mlp"), "--agg", "min", *split, "--results_dir", res]),
+          "--checkpoint", ckpt_of("mlp"), "--agg", "min", *split, "--eval_file", single,
+          "--results_dir", res]),
         ("evaluate: coin-flip baseline",
          [PY, "-m", "eval.eval_coin_flip_baseline", "--val_cache_dir", val_cache,
-          "--single_cache_dir", bon_cache, "--results_dir", res, "--trials", "10", "--seed", "42",
+          "--single_cache_dir", bon_cache, "--single_eval_file", single,
+          "--results_dir", res, "--trials", "10", "--seed", "42",
           *split]),
         ("analyse: behaviour and perturbations",
          [PY, "-m", "analysis.analyze_head_behavior", "--cache_dir", val_cache,
@@ -109,7 +118,7 @@ def main():
           "--results_dir", res, "--out_name", "pqm_vs_bce", *boot, *split]),
         ("evaluate: Best-of-N vs majority voting",
          [PY, "-m", "eval.eval_bon", "--cache_dir", bon_cache, "--eval_file", single,
-          "--source_file", bon_source, "--checkpoint_dir", ckpt, "--heads", *HEADS,
+          "--source_file", bon_relabeled, "--checkpoint_dir", ckpt, "--heads", *HEADS,
           "--aggs", "min", "mean", "last", "--ks", "1", "4", "16",
           "--subsets_per_question", "2", *boot, "--results_dir", res, "--seed", "42"]),
         ("evaluate: in-distribution single solutions",
@@ -126,11 +135,11 @@ def main():
             ("LoRA: train adapters on 16 trajectories",
              [PY, "train_lora.py", "--train_file", os.path.join(data, "train.jsonl"),
               "--epochs", "1", "--max_records", "16", "--batch_size", "4",
-              "--log_every", "2", "--save_dir", lora, "--results_dir", os.path.join(res, "lora")]),
+              "--log_every", "2", "--save_dir", lora, "--results_dir", os.path.join(res, "lora"), *model]),
             ("LoRA: re-encode validation set",
              [PY, "precompute_embeddings.py", "--train_file", os.path.join(data, "val.jsonl"),
               "--cache_dir", os.path.join(cache, "val_lora"), "--batch_size", "8",
-              "--lora_path", os.path.join(lora, "adapter")]),
+              "--lora_path", os.path.join(lora, "adapter"), *model]),
             ("LoRA: compare with the frozen encoder",
              [PY, "-m", "analysis.compare_lora_frozen",
               "--arm", "lora_linear:{0}:linear:{1}".format(

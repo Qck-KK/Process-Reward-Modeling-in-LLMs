@@ -1,0 +1,16 @@
+{
+  "head": "gru",
+  "checkpoint": "checkpoints/ablations/lr/gru_lr3e-5_head.pt",
+  "step_reward_accuracy": 0.7327978014945984,
+  "step_reward_calibration_accuracy": 0.7403464317321777,
+  "step_reward_threshold": -4.041440963745117,
+  "step_balanced_accuracy": 0.7308570742607117,
+  "step_roc_auc": 0.8104593753814697,
+  "step_average_precision": 0.8019399642944336,
+  "qvalue_ranking_accuracy": 0.9362780593772628,
+  "calibration_fraction": 0.5,
+  "split_seed": 42,
+  "n_calibration_trajectories": 2334,
+  "n_test_trajectories": 2333,
+  "n_trainable_params": 788225
+}
