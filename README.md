@@ -452,6 +452,14 @@ Core pipeline:
 Evaluation (`eval/`) and analysis (`analysis/`) are unchanged; run them as
 modules from the repository root, for example `python -m eval.eval_step_metrics ...`.
 
+Course report (`report/`): `report.pdf` is the ACL-format report written for the
+course in September 2026, compiled from `main.tex` and `references.bib` with the
+official ACL style files; `make_figures.py` draws `figures/` from
+`results_final/` and `results_ablations/`. Its numbers come from the row-level
+validation split used at the time, before the 2026-11 question-grouped re-runs
+described above, so where they differ, this README is the current account. The
+code version the report describes is tagged `course-submission`.
+
 ## Getting started
 
 ```bash

@@ -1,0 +1,485 @@
+% Overleaf project: main.tex, references.bib, the two figure PDFs, and the
+% official ACL style files acl.sty and acl_natbib.bst
+% (github.com/acl-org/acl-style-files). Figures are found either next to this
+% file or in figures/ (see \graphicspath). Compiler: pdfLaTeX.
+% acl.sty sets \bibliographystyle{acl_natbib}, so only \bibliography is needed.
+\documentclass[11pt]{article}
+
+\usepackage[final]{acl}
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\usepackage{inconsolata}
+\usepackage{graphicx}
+\graphicspath{{figures/}}
+\usepackage{booktabs}
+\usepackage{amsmath}
+
+\newcommand{\cmark}{\checkmark}
+\newcommand{\ns}{\textsuperscript{n.s.}}
+
+\title{What Limits a Frozen-Encoder Process Reward Model?\\
+Heads, Losses, and a Parsing Bug on Math-Shepherd}
+
+\author{
+Zhikai Zhang \qquad Keyan Chen
+}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Process reward models (PRMs) score each step of a reasoning trace, and are
+typically trained by fine-tuning a large language model. We ask how far a
+cheaper design goes: a frozen Qwen2.5-0.5B encoder with a lightweight reward
+head, trained with the PQM comparative ranking loss on Math-Shepherd. Across six
+heads, from an 897-parameter linear probe to a 6.4M-parameter attention block,
+contextual heads score held-out steps best (ROC-AUC 0.869 vs.\ 0.767), but most
+of that advantage comes from reading future steps and disappears under causal
+scoring. No frozen head beats majority voting when reranking 16 GSM8K candidates;
+23 of 36 selectors are significantly worse. Adapting the encoder with LoRA,
+however, raises the linear head's step ROC-AUC by 0.078 and yields the only
+configurations that beat majority voting (+2.1 to +2.7 points, significant after
+Holm correction). The PQM loss does not outperform pointwise binary
+cross-entropy in this setting. We also report a data-parsing error that had
+labelled 13.5\% of error steps spuriously and reversed two of our conclusions,
+including the LoRA result. Code and results are available
+online.\footnote{\url{https://github.com/Qck-KK/LLM-Project}}
+\end{abstract}
+
+\section{Introduction}
+
+Process reward models assign a score to every intermediate step of a solution
+rather than only to its final answer \citep{uesato2022process,lightman2024verify}.
+They can select among sampled solutions (Best-of-$N$), prune unpromising partial
+solutions, and supply dense rewards for reinforcement learning. Most PRMs are
+obtained by fine-tuning a 7B-scale language model on step-labelled data such as
+Math-Shepherd \citep{wang2024mathshepherd}, whose labels are estimated
+automatically by Monte-Carlo rollouts.
+
+We study a much cheaper recipe: keep a small language model frozen, read one
+hidden state per step, and train only a lightweight head on top. This makes the
+encoder's representation the fixed input to every model we compare, so any
+difference between heads is attributable to the head alone. We take PQM
+\citep{li2025pqm} as the anchor: we reuse its comparative ranking loss and its
+training corpus, but freeze a 0.5B encoder where PQM fine-tunes a 7B one, and we
+add an architecture axis that PQM does not ablate.
+
+Our questions are: (1) which head architecture is worth its parameters;
+(2) whether step-level gains carry over to the task a PRM is deployed for,
+Best-of-$N$ reranking against majority voting \citep{wang2023selfconsistency};
+(3) what freezing the encoder costs; and (4) whether the PQM ranking loss beats
+a pointwise baseline. We find:
+
+\begin{itemize}
+\setlength\itemsep{0pt}
+\item Contextual heads win on held-out step scoring, but mostly because they read
+  steps that come \emph{after} the scored one; under causal scoring a 263k-parameter
+  MLP is statistically indistinguishable from the best contextual head.
+\item No frozen head beats majority voting at Best-of-16, even when its scores
+  reweight the vote.
+\item Unfreezing the encoder with LoRA \citep{hu2022lora} is what changes this:
+  it is the only configuration that beats majority voting.
+\item The PQM loss is not better than per-step binary cross-entropy here.
+\end{itemize}
+
+\noindent A second contribution is methodological. Midway through the study we
+found that our Math-Shepherd parser had split multi-line steps into spurious
+error steps. Fixing it reversed two conclusions (Section~\ref{sec:bug}). All
+results in this report are computed on the corrected data, every comparison is
+paired and bootstrapped, and every claim of significance survives Holm
+correction \citep{holm1979simple}.
+
+\section{Background and Related Work}
+
+\paragraph{Process supervision.} \citet{uesato2022process} and
+\citet{lightman2024verify} showed that step-level supervision can outperform
+outcome supervision for mathematical reasoning. Human step labels are expensive;
+Math-Shepherd \citep{wang2024mathshepherd} instead labels a step as correct if
+rollouts continued from it reach the right answer. Such Monte-Carlo labels are
+known to be noisy, and PRMs trained on them can generalise poorly to process-error
+benchmarks \citep{zheng2024processbench,zhang2025lessons}.
+
+\paragraph{PQM.} \citet{li2025pqm} cast step scoring as estimating Q-values and
+train with a comparative loss: within a trajectory, every correct step should
+outrank every incorrect step by a margin $\zeta$, and correct steps should not
+decrease along the trajectory. PQM reports Best-of-$N$ gains over classification
+losses when fine-tuning 7B backbones.
+
+\paragraph{Best-of-$N$ and self-consistency.} Majority voting over final answers
+\citep{wang2023selfconsistency} is a strong baseline that needs no reward model.
+A PRM is only useful for reranking if it beats it; \citet{zhang2025lessons}
+observe that step-level PRM quality and Best-of-$N$ performance can diverge. Our
+setting isolates one factor behind that divergence: all heads share identical
+frozen features.
+
+\section{Setup}
+\label{sec:setup}
+
+\paragraph{Data.} The Math-Shepherd release (444,655 trajectories on GSM8K- and
+MATH-style problems; \citealp{cobbe2021gsm8k,hendrycks2021math}) is split into
+440,208 training and 4,447 validation trajectories. After parsing
+(Section~\ref{sec:bug}), 440,094 training and 4,445 validation trajectories
+remain. The validation set is split once by trajectory into a calibration half,
+used for early stopping and every threshold, and a test half of 2,223
+trajectories (12,735 encoded steps) used only for the numbers we report.
+
+\paragraph{Encoder.} Each solution is written as the question followed by its
+steps, each terminated by a dedicated step-marker token. A frozen
+Qwen2.5-0.5B \citep{qwen2025qwen25} encodes the text (maximum 512 tokens, fp16),
+and the final hidden state at each marker (896 dimensions) represents that step.
+The encoder is causal, so a step's vector depends only on the text up to it. We
+cache these vectors once, so every head is trained on bit-identical features.
+
+\paragraph{Heads.} All heads map a trajectory's step vectors to one score per
+step: \textbf{linear} (897 parameters); \textbf{mlp}, two GELU layers (263k);
+\textbf{cnn}, two 1-D convolutions of width 3 over steps (394k);
+\textbf{gru}, a bidirectional GRU \citep{cho2014gru} (788k);
+\textbf{attention}, one Transformer encoder block over the steps
+\citep{vaswani2017attention} (6.43M); and \textbf{attention+PE}, the same block
+with sinusoidal step positions. Plain attention is permutation-equivariant and
+therefore blind to step order; the positional variant was added after the
+perturbation analysis confirmed this. The first two heads are \emph{pointwise},
+the others \emph{contextual}.
+
+\paragraph{Training.} We use the PQM loss with $\zeta=4$, AdamW with learning
+rate $10^{-4}$, up to 30 epochs, and early stopping with patience 5 on the
+calibration half's loss, keeping the best checkpoint. The learning rate was fixed
+from an earlier grid; we revisit it in Section~\ref{sec:sensitivity}.
+
+\paragraph{Evaluation.} Step scoring is measured by ROC-AUC over test steps,
+which needs no threshold. Confidence intervals come from 2,000 bootstrap
+resamples of \emph{trajectories} \citep{efron1993bootstrap}, since steps of one
+solution are correlated; all heads are scored on the same resamples, which gives
+paired intervals for their differences. Two-sided bootstrap $p$-values are
+Holm-corrected within each family of comparisons (the 15 head pairs, or the
+comparisons an ablation is about), and ``significant'' always means significant
+after that correction. For Best-of-$N$ we sample 16 solutions per GSM8K test
+question from Qwen2.5-0.5B (1,319 questions, 21,104 candidates), aggregate step
+scores into a solution score (\emph{min}, \emph{mean} or \emph{last}), and either
+pick the highest-scoring candidate (\emph{argmax}) or let each candidate vote for
+its final answer with weight $\sigma(\text{score})$ (\emph{weighted vote}).
+Intervals for Best-of-$N$ resample questions.
+For offline pruning, we replay causal-prefix scores and stop a trajectory at the first score below a threshold. The threshold is chosen on fully correct calibration trajectories for a 5\% false-prune target; primary held-out rates are computed on clean and monotone-error trajectories, excluding recovery trajectories.
+
+\section{A Parsing Bug and What It Changed}
+\label{sec:bug}
+
+Math-Shepherd stores each solution twice: with a marker after every step, and
+with each marker replaced by \texttt{+} or \texttt{-}. Our original parser split
+the labelled text on newlines and labelled every line not ending in \texttt{+}
+or \texttt{-} as an incorrect step. A step can, however, span several lines, most
+often the final one: \texttt{Step 6: \ldots\ is 6996.}~$\backslash$n$\backslash$n
+\texttt{\# Answer}~$\backslash$n$\backslash$n\texttt{6996 +}. This single correct
+step became three, two of them labelled wrong.
+
+On our data the parser made 13.5\% of all error labels spurious and marked 17\%
+of fully correct trajectories (289 of 1,652 in validation) as containing an
+error, always just before the final step. The signature is visible in the label
+statistics: error$\rightarrow$correct transitions between consecutive encoded
+validation steps fell from 975 to 57 after the fix, and held-out ``recovery''
+trajectories (correct, then wrong, then correct again) from 209 to 26. The
+corrected parser takes steps as the spans between markers and each label from
+the character that replaced its marker; a record whose labelled text is not
+exactly its input with markers replaced is rejected (114 training and 2
+validation records). On the 86\% of records the bug did not touch, its output is
+identical to the old parser's, and the re-encoded features match the old ones to
+cosine similarity $\geq 0.99996$.
+
+We re-encoded both splits and reran every experiment. Most conclusions
+survived with shifted numbers, but two reversed: the LoRA arm had shown no
+significant gain from unfreezing ($+0.011$ ROC-AUC), and \textbf{cnn} had fallen
+below \textbf{linear} under causal scoring. Neither holds on the corrected data.
+The lesson is mundane but consequential: a parser is part of the model, and an
+error that inserts plausible-looking labels at a systematic position can move
+results that are otherwise carefully controlled.
+
+\section{Results}
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrcc@{}}
+\toprule
+head & params & full & causal \\
+\midrule
+attention    & 6.43M & \textbf{.869} {\scriptsize[.855,.883]} & .825 {\scriptsize[.809,.841]} \\
+attention+PE & 6.43M & .865 {\scriptsize[.851,.879]} & \textbf{.843} {\scriptsize[.829,.858]} \\
+gru          & 788k  & .853 {\scriptsize[.838,.868]} & .832 {\scriptsize[.817,.846]} \\
+cnn          & 394k  & .849 {\scriptsize[.834,.863]} & .787 {\scriptsize[.772,.802]} \\
+mlp          & 263k  & .837 {\scriptsize[.822,.852]} & .837 {\scriptsize[.822,.852]} \\
+linear       & 897   & .767 {\scriptsize[.750,.784]} & .767 {\scriptsize[.750,.784]} \\
+\midrule
+position only & 0    & .631 & -- \\
+\bottomrule
+\end{tabular}
+\caption{Held-out step ROC-AUC [95\% CI] when each step is scored with the whole
+trajectory (\emph{full}) or with its prefix only (\emph{causal}). Pointwise
+heads are identical under both by construction.}
+\label{tab:main}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{causal_vs_full.pdf}
+\caption{Full-trajectory vs.\ causal-prefix step ROC-AUC. Contextual heads lose
+0.02--0.06 when later steps are hidden; pointwise heads lose nothing.}
+\label{fig:causal}
+\end{figure}
+
+Three findings organize the results. First, contextual heads lead on
+full-trajectory scoring, but under causal scoring the best contextual head is
+statistically indistinguishable from the MLP. Second, no frozen configuration
+significantly beats majority voting on Best-of-16. Third, LoRA is the only
+tested configuration that does. We then compare the PQM loss with BCE and
+report transfer and sensitivity analyses.
+
+\subsection{Contextual heads win on held-out steps}
+
+Table~\ref{tab:main} (\emph{full}) shows a clear ordering: attention and
+attention+PE lead, followed by gru and cnn, then mlp, with the linear probe far
+behind. Thirteen of the 15 pairwise differences are significant; the two
+indistinguishable pairs are \{attention, attention+PE\} and \{gru, cnn\}. Every
+head clears a baseline that predicts correctness from relative step position
+alone (0.631) by a wide margin, so the frozen representation carries
+step-correctness signal and not merely position. The ranking attention $>$ cnn
+$>$ mlp holds for all three seeds we ran (42, 43, 44); cnn and mlp are
+indistinguishable at seed 43.
+
+Perturbation checks support the architectural interpretation: reversing or
+swapping steps leaves attention's ROC-AUC unchanged, but lowers GRU and CNN
+ROC-AUC by 0.117 and 0.108, respectively; zeroing the first erroneous step's
+vector lowers every head's ROC-AUC by 0.036--0.131.
+
+\subsection{The advantage comes from future steps}
+
+A bidirectional head reintroduces access to later steps that the causal encoder
+had excluded. That is harmless for offline reranking but not for any use that
+scores a partial solution. Scoring step $t$ from the first $t$ vectors only
+(Table~\ref{tab:main}, \emph{causal}; Figure~\ref{fig:causal}) removes most of
+the gap: contextual heads lose 0.021 (gru) to 0.062 (cnn). Under causal scoring
+the mlp is statistically indistinguishable from the best contextual heads, and
+cnn, which relies most on neighbouring steps, drops furthest while remaining
+above the linear probe; 11 of 15 comparisons are significant. Which contextual
+head comes first is not stable across learning rates
+(Section~\ref{sec:sensitivity}), so we do not rank them.
+At a threshold calibrated to a 5\% false-prune target on fully correct
+trajectories, attention+PE false-prunes 4.8\% of clean held-out trajectories,
+detects 35.6\% of monotone-error trajectories at or after their first error,
+and safely skips 12.4\% of encoded steps in the clean/monotone-error subset.
+The GRU detects 38.0\% of monotone-error trajectories but false-prunes 5.8\%
+of clean trajectories. These are offline replay estimates of avoidable steps,
+not measured generation-time or FLOPs savings.
+
+
+
+\subsection{Best-of-$N$: no frozen head beats majority voting}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{bon_vs_majority.pdf}
+\caption{Best-of-16 accuracy on GSM8K minus majority voting (0.466), with 95\%
+question-level paired intervals. Blue: frozen encoder, best of 18 head and
+aggregation choices (BCE: best of 9); orange: LoRA. Squares pick the
+top-scoring candidate (argmax), circles let the scores reweight the vote. The
+BCE interval excludes zero only before multiple-comparison correction.}
+\label{fig:bon}
+\end{figure}
+
+Majority voting reaches 0.466 Best-of-16 accuracy, against 0.328 for random
+selection and an oracle ceiling of 0.760. No frozen configuration beats it
+(Figure~\ref{fig:bon}). Picking the top-scoring candidate is far worse: the best
+of 18 head/aggregation combinations reaches 0.370, $-0.096$ below majority
+voting. Letting the scores reweight the vote recovers parity (best: $+0.011$,
+interval $[-0.003, +0.024]$) but not more. Of all 36 frozen selectors, none is
+significantly better than majority voting and 23 are significantly worse. Since
+the heads differ widely in step ROC-AUC but not in this outcome, better step
+scoring on frozen features does not buy better reranking.
+
+\subsection{Unfreezing the encoder changes the picture}
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lllr@{}}
+\toprule
+& encoder & head & step ROC-AUC [95\% CI] \\
+\midrule
+(a) & frozen & linear    & .767 {\scriptsize[.750, .784]} \\
+(b) & LoRA   & linear    & .845 {\scriptsize[.830, .860]} \\
+(c) & frozen & attention & .869 {\scriptsize[.855, .883]} \\
+\midrule
+\multicolumn{4}{@{}l}{\emph{paired differences, step ROC-AUC}} \\
+\multicolumn{3}{@{}l}{(b) $-$ (a)} & $+.078$ {\scriptsize[$+.064$, $+.093$]} \\
+\multicolumn{3}{@{}l}{(b) $-$ (c)} & $-.024$ {\scriptsize[$-.036$, $-.013$]} \\
+\midrule
+\multicolumn{4}{@{}l}{\emph{Best-of-16, (b) $-$ majority voting}} \\
+\multicolumn{3}{@{}l}{weighted vote, last} & $+.027$ {\scriptsize[$+.010$, $+.043$]} \\
+\multicolumn{3}{@{}l}{weighted vote, min}  & $+.024$ {\scriptsize[$+.008$, $+.040$]} \\
+\multicolumn{3}{@{}l}{weighted vote, mean} & $+.021$ {\scriptsize[$+.008$, $+.034$]} \\
+\multicolumn{3}{@{}l}{argmax, last}        & $-.006$ {\scriptsize[$-.029$, $+.017$]}\ns \\
+\bottomrule
+\end{tabular}
+\caption{Three (encoder, head) configurations. LoRA adapts only the encoder and
+was trained only with the linear head; there is no LoRA attention head. All
+differences except the one marked \ns\ are significant after Holm correction.}
+\label{tab:lora}
+\end{table}
+
+To measure what freezing costs, we train LoRA adapters (rank 16 on the query,
+key, value and output projections of the encoder's self-attention layers, 2.2M
+parameters) jointly with a linear value head, with the same PQM loss, for one
+pass over the training set (9.5 hours on one 8\,GB GPU), and re-encode the
+evaluation data with the adapted encoder. Table~\ref{tab:lora} shows that LoRA
+raises the linear head's step ROC-AUC from 0.767 to 0.845, closing about three
+quarters of the gap to the attention head on frozen features (0.869). On Best-of-16, however, it is the only configuration that beats
+majority voting: its weighted vote wins with all three aggregations, each
+significant after Holm correction across its six selectors, and its argmax with
+the last-step score is on par with majority voting (with the minimum it is still
+significantly worse). The gain is small, but it points to the
+representation, not the head, as what limits a frozen-encoder PRM.
+
+\subsection{PQM loss versus pointwise BCE}
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{@{}lr@{}}
+\toprule
+head & PQM $-$ BCE, step ROC-AUC [95\% CI] \\
+\midrule
+linear    & $-.012$ {\scriptsize[$-.016$, $-.007$]} \\
+mlp       & $-.015$ {\scriptsize[$-.022$, $-.008$]} \\
+attention & $+.001$ {\scriptsize[$-.009$, $+.010$]}\ns \\
+\bottomrule
+\end{tabular}
+\caption{The same heads trained with per-step binary cross-entropy (BCE).}
+\label{tab:bce}
+\end{table}
+
+PQM's central claim is that its comparative loss beats treating steps as
+independent binary labels. Training the same heads with per-step binary
+cross-entropy (Table~\ref{tab:bce}) gives significantly \emph{better} step
+scoring for the pointwise heads and equivalent scoring for attention. BCE-trained
+heads also fail to beat majority voting at Best-of-16 after correction (their best
+weighted vote, $+0.013$, is significant only uncorrected). Our setting differs
+from PQM's in the two ways named in the introduction, so this bounds rather
+than refutes its claim: with a frozen 0.5B encoder, the ranking objective buys
+nothing.
+\subsection{Judging whole solutions, in and out of distribution}
+
+Scoring a whole solution by its minimum step score, frozen heads separate fully
+correct from flawed held-out Math-Shepherd solutions well: ROC-AUC 0.72 (linear)
+to 0.87 (attention). On Qwen2.5-0.5B's own GSM8K solutions, which differ in
+generator and step granularity, the five nonlinear heads drop by 0.16 to 0.23,
+to 0.63--0.68, while the linear probe holds at 0.72 and becomes the best of the
+six; both hold at $3\times10^{-5}$ as well. What the nonlinear heads add on
+Math-Shepherd does not transfer to a new generator.
+
+\subsection{Sensitivity}
+\label{sec:sensitivity}
+
+\paragraph{Learning rate.} On the corrected data, $3\times10^{-4}$ is
+significantly worse than $10^{-4}$ for five of six heads, by 0.017 to 0.048
+ROC-AUC, which is as large as most architecture gaps. $3\times10^{-5}$ reaches a
+lower calibration loss than $10^{-4}$ for five of six heads, so we reran the
+entire evaluation on those heads. The held-out ranking, its significance
+structure (only the indistinguishable top pair swaps), the causal collapse, the
+in-distribution result and the Best-of-$N$ failure all reproduce. Two finer
+observations do not, and we therefore do not claim them: which contextual head
+leads under causal scoring (attention+PE at $10^{-4}$, gru at $3\times10^{-5}$),
+and whether larger heads transfer worse to GSM8K.
+
+\paragraph{Other factors.} Against the default margin $\zeta=4$, only linear at
+$\zeta=2$ ($-0.004$) and attention at $\zeta=8$ ($-0.013$) are significantly
+worse. The two heads whose best epoch was the 30-epoch cap (mlp, attention+PE)
+select the same checkpoint when allowed 60 epochs. Re-encoding the validation set
+at 2,048 instead of 512 tokens recovers the 8.4\% of steps lost to truncation
+and changes no head's ROC-AUC significantly ($-0.002$ to $+0.008$).
+
+\section{Discussion}
+
+Three readings of these results seem most useful. First, a held-out step metric
+can reward a head for information it will not have at deployment: bidirectional
+heads looked best until we scored them causally, and a simple MLP then matched
+them. Any comparison of PRM architectures should report causal scores alongside
+full-trajectory ones. Second, on frozen features, step-level quality and
+reranking quality came apart completely: heads spanning 0.10 ROC-AUC all failed
+to beat majority voting, while the one intervention that changed the
+representation, LoRA, succeeded despite a lower step ROC-AUC than the best frozen
+head. This is consistent with reports that PRM step metrics and Best-of-$N$
+diverge \citep{zhang2025lessons}, and locates the bottleneck in the encoder.
+Third, how a PRM is used matters as much as how it is trained: taking the single
+top-scoring candidate lost at least 9.6 points to majority voting, whereas the
+same scores used to reweight the vote came within reach of it.
+
+\section{Conclusion}
+
+A frozen 0.5B encoder with a lightweight head yields a competent step scorer,
+but its apparent architectural gains largely come from peeking at future steps,
+and no frozen configuration improves on majority voting when reranking
+solutions. Adapting the encoder with LoRA does, modestly but significantly. The
+PQM ranking loss offered no advantage over pointwise cross-entropy in this
+regime. Finally, a parsing error that mislabelled 13.5\% of error steps had
+reversed two of our conclusions; we recommend auditing label statistics, such as
+the rate of error-to-correct transitions, before trusting results on
+automatically labelled process data.
+
+\section*{Limitations}
+
+The learning-rate grid is bounded below at $3\times10^{-5}$, which is still
+best for most heads, so the optimum may be lower; our main results keep the
+pre-specified $10^{-4}$ and we report which conclusions depend on it. The LoRA
+arm is not compute-matched (one pass against up to 30 epochs for frozen heads)
+and uses a single seed; its Best-of-$N$ margin is small. It pairs the adapted
+encoder only with a linear head, so whether encoder adaptation and a contextual
+head combine is untested. Only three heads were
+trained with several seeds, and every ablation uses one. Truncation at 512
+tokens drops 8.4\% of validation steps, 75\% of them error steps; the
+in-distribution evaluation takes its targets from the full labels, but the
+pruning analysis classifies trajectories from the encoded steps only. We use a
+single encoder, a single noisy automatically labelled training corpus, and a
+single generator and benchmark for Best-of-$N$, so none of the conclusions is
+shown to hold beyond this setting.
+
+\section*{Contribution Statement}
+
+Zhikai Zhang was primarily responsible for conducting and organizing the
+experiments, while also contributing to the project's ideas and interpretation.
+Completed tasks included investigating the Math-Shepherd parsing issue and
+evaluating the corrected data, training and comparing reward-head architectures,
+and running the causal-prefix and offline-pruning analyses, Best-of-16
+answer-selection experiments, LoRA adaptation, and PQM-versus-BCE comparisons.
+He also analyzed the results and limitations for inclusion in the report.
+
+Keyan Chen primarily contributed to the project's ideas and research framing.
+He proposed studying whether lightweight reward heads on a frozen
+language-model encoder could provide useful process-level signals, and helped
+shape the project's main questions: how different head architectures compare,
+whether step-level scoring leads to better answer selection, and how encoder
+adaptation affects performance. He also contributed ideas for interpreting the
+causal-prefix and pruning analyses and for connecting the experiments into a
+coherent research narrative.
+
+Both members jointly discussed the findings and co-wrote and revised the report,
+including its methodology, results, discussion, and conclusions.
+
+\section*{Use of AI Coding Assistance}
+
+Following the course policy, we identify the parts of this project that were
+written or revised with an AI coding agent (Claude Code). We wrote the core
+training and experiment pipeline ourselves: step encoding and caching, data
+loading, the reward heads, the PQM loss, and head training and evaluation. The
+agent revised this code, including the fix for the Math-Shepherd parsing error
+(Section~\ref{sec:bug}); wrote the LoRA arm; wrote the data-analysis code, such
+as the bootstrap confidence intervals, Holm correction and Best-of-$N$
+evaluation; and wrote the script that draws the figures. The repository README
+lists the affected files.
+
+\bibliography{references}
+
+\end{document}
