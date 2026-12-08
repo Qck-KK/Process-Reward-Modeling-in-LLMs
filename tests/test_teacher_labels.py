@@ -11,6 +11,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEACHER_DIR = os.path.join(ROOT, "experiments", "teacher_labels")
 sys.path.insert(0, TEACHER_DIR)
 
+from calc_check import calc_first_error, wrong_annotation  # noqa: E402
+from make_sets import variant_labels  # noqa: E402
 from teacher import (  # noqa: E402
     build_messages,
     first_error_from_labels,
@@ -68,6 +70,25 @@ class TeacherParsingTest(unittest.TestCase):
         user = build_messages("Q?", ["Step 1: a", "Step 2: b"])[1]["content"]
         self.assertIn("Step 1: a", user)
         self.assertNotIn("Step 1: Step 1:", user)
+
+
+class CalcAndSetsTest(unittest.TestCase):
+    def test_calc_check(self):
+        self.assertTrue(wrong_annotation("so 65 * 45 = <<65*45=2975>>2975 kg"))
+        self.assertFalse(wrong_annotation("4500 + 2925 = <<4500+2925=7425>>7425"))
+        self.assertFalse(wrong_annotation("2/3 of 16 is <<2/3*16=10.67>>10.67"))
+        self.assertFalse(wrong_annotation("<<x+1=3>> is not arithmetic"))
+        self.assertEqual(calc_first_error(["<<1+1=2>>", "<<2*3=7>>", "<<1+1=3>>"]), 1)
+
+    def test_variant_labels(self):
+        row = {"steps": ["<<1+1=2>>", "<<2*3=7>>", "done"], "mc_labels": [1, 1, 1],
+               "mc_first_error": -1, "teacher_first_error": 2}
+        self.assertEqual(variant_labels(row, "mc"), [1, 1, 1])
+        self.assertEqual(variant_labels(row, "teacher"), [1, 1, 0])
+        self.assertEqual(variant_labels(row, "teacher_calc"), [1, 0, 0])
+        self.assertIsNone(variant_labels(row, "agree"))
+        row["teacher_first_error"] = -1
+        self.assertEqual(variant_labels(row, "agree"), [1, 1, 1])
 
 
 class LabelStepsEndToEndTest(unittest.TestCase):
